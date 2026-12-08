@@ -66,6 +66,10 @@ _BASIC_AUTH_MAX_LENGTH = 72
 #: bootstrap/helpers/api.php sharedDataApplications, identical v4.1.2-v4.5.1:
 #: `['nullable', 'string', 'max:1000', 'regex:/^[a-zA-Z0-9 \-_.\/:=@,+]+$/']`.
 _HEALTH_CHECK_COMMAND = re.compile(r"[a-zA-Z0-9 \-_./:=@,+]{1,1000}")
+#: health_check_response_text's API rule from 4.7.7: at most 255 characters,
+#: none of them a control character (api.php v4.7.10:329).
+_RESPONSE_TEXT_MAX = 255
+_CONTROL_CHARACTER = re.compile(r"[\x00-\x1f\x7f]")
 
 #: app/Support/RemoteSecretReferences.php::PATTERN (v4.4.0+).
 _VAULT_REFERENCE = locked_envs.VAULT_REFERENCE
@@ -484,6 +488,9 @@ def application_refusals(source: dict[str, Any], *, version: Version | None) -> 
             "in the image), then migrate."
         )
 
+    if supports("health_check_validated", version):
+        out.extend(_health_check_value_refusals(source))
+
     if supports("port_overrides_hidden", version):
         hidden = hidden_port_overrides(source)
         if hidden:
@@ -505,6 +512,49 @@ def application_refusals(source: dict[str, Any], *, version: Version | None) -> 
         out.extend(_compose_port_refusals(source, version=version))
 
     return out
+
+
+def _health_check_value_refusals(source: dict[str, Any]) -> list[str]:
+    """The health check values a 4.7.7+ create refuses (api.php v4.7.10:327,329).
+
+    Both are carried on every create (``health_check_return_code``,
+    ``health_check_response_text``), and up to 4.7.6 the API took any number and
+    any string, as the UI still does — so a stored value can fail the new rule,
+    and the target would be refused at CREATE. The migration that came with the
+    rule cleared only response texts (2026_11_16_085347), never a return code.
+    """
+    out: list[str] = []
+    code = source.get("health_check_return_code")
+    if code is not None and not _is_http_status(code):
+        out.append(
+            f"the health check expects return code {str(code)[:20]!r}; Coolify >= 4.7.7 "
+            "accepts only an integer from 100 to 599 on create, so the target would be "
+            "rejected outright. Set a valid code (200 is the default) on the source, "
+            "then migrate."
+        )
+    text = source.get("health_check_response_text")
+    if isinstance(text, str) and (
+        len(text) > _RESPONSE_TEXT_MAX or _CONTROL_CHARACTER.search(text)
+    ):
+        out.append(
+            f"the health check's expected response text ({len(text)} characters) is "
+            f"longer than {_RESPONSE_TEXT_MAX} characters or holds a control character "
+            "(a line break, a tab); Coolify >= 4.7.7 refuses that on create, so the "
+            "target would be rejected outright. Shorten it on the source, then migrate."
+        )
+    return out
+
+
+def _is_http_status(value: object) -> bool:
+    """Laravel's ``integer|between:100,599``: an int, or a string of one."""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, str):
+        stripped = value.strip()
+        if not stripped.lstrip("+-").isdigit():
+            return False
+        value = int(stripped)
+    return isinstance(value, int) and 100 <= value <= 599
 
 
 def _count(value: object) -> int:
@@ -2135,6 +2185,26 @@ def _sub_application_url(source: dict[str, Any], name: str) -> object:
         if isinstance(app, dict) and app.get("name") == name:
             return app.get("url") or app.get("fqdn")
     return None
+
+
+def service_storages_refusals(*, unread: bool, version: Version | None) -> list[str]:
+    """A service whose storages Coolify 4.7.7 .. 4.7.9 cannot list. PURE.
+
+    ``GET /services/{uuid}/storages`` answers 500 there for a service with any
+    file storage (``service_storages_list_broken``; fixed in 4.7.10 by
+    3e0c7724a). The plan then cannot see its bind mounts, and CREATE's read-back
+    of the target's storages fails the same way, after the target exists. Only
+    where the release is KNOWN to be one of those: anywhere else a failed read
+    stays what it always was, an unknown the manifest falls back on.
+    """
+    if not unread or not supports("service_storages_list_broken", version, if_unknown=False):
+        return []
+    return [
+        "Coolify 4.7.7 - 4.7.9 cannot list this service's storages (GET "
+        "/services/{uuid}/storages answers 500 for a service with a file storage, "
+        "fixed in 4.7.10), so neither the plan nor CREATE can see its bind mounts. "
+        "Update Coolify to 4.7.10 or later, then plan again."
+    ]
 
 
 def service_refusals(source: dict[str, Any], *, version: Version | None) -> list[str]:

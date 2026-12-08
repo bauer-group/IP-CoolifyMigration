@@ -16,6 +16,7 @@ operator how long the stale answer will linger.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 import structlog
@@ -176,8 +177,11 @@ def _plain(host: str) -> Hostname:
     return Hostname(host=host, origin=HostnameOrigin.FQDN, is_generated=False)
 
 
-async def server_addresses(ip: str, wildcard_domain: str | None = None) -> frozenset[str]:
-    """Every address a server answers DNS as: its ``ip`` and its wildcard base.
+async def server_addresses(
+    ip: str, wildcard_domain: str | None = None, public_ips: Iterable[str] = ()
+) -> frozenset[str]:
+    """Every address a server answers DNS as: its ``ip``, its public IPs and its
+    wildcard base.
 
     Coolify's ``ip`` is often a HOSTNAME (``0046-20.cloud.bauer-group.com``), and
     a domain's A record must be compared to an address, not to a name. An IP
@@ -189,6 +193,10 @@ async def server_addresses(ip: str, wildcard_domain: str | None = None) -> froze
     ``ip`` alone, a custom domain on the server's public address read as
     ELSEWHERE. The base and a probe label under it are both resolved (a
     ``*.base`` record answers only the latter).
+
+    ``public_ips`` are the server's public IPv4/IPv6 as set in Coolify (4.7.7+,
+    ``ServerRef.public_ips``): the address its own DNS records and domain checks
+    use instead of ``ip`` (ServerDnsAddresses v4.7.10:30-40).
     """
     import ipaddress
 
@@ -203,6 +211,7 @@ async def server_addresses(ip: str, wildcard_domain: str | None = None) -> froze
         except ValueError:
             resolution = await resolve_one(_plain(host))
             addresses |= set(resolution.addresses) or {host}
+    addresses.update(p for p in public_ips if p)
     base = wildcard_base(wildcard_domain)
     if base:
         for probe in (base, f"{WILDCARD_PROBE_LABEL}.{base}"):

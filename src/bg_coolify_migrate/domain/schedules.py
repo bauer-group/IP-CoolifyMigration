@@ -475,6 +475,11 @@ def volume_backup_delete_caveat(resources: Iterable[str]) -> str:
     deletion reaches each: HasS3Replicas::deleteS3Copies (v4.7.0:26-47) calls
     deleteBackupsS3, which hands a non-S3 storage to deleteBackupsFromFileStorage
     (bootstrap/helpers/databases.php v4.7.0:282-286).
+
+    Only up to 4.7.6 (``delete_removes_volume_backups``): from 4.7.7 a delete
+    removes the archives only when asked with ``delete_backups``
+    (DeleteResourceJob v4.7.10:52, :129-131), which this tool never sends — the
+    callers ask ``MigrationPlan.volume_backup_archives_deleted``.
     """
     return (
         f"--finalize delete also makes Coolify delete every archive the volume backups "

@@ -342,7 +342,9 @@ FEATURES: Mapping[str, Gate] = MappingProxyType(
         "managed_dns": Gate(since=(4, 4, 0)),
         # Every API create of an application or a service queues a DNS record for
         # EACH hostname of the new resource, pointing at its server's first public
-        # address (ApplicationsController v4.7.0:2003,2243,2477,2617,2753;
+        # address — from 4.7.7 the public IPv4/IPv6 set on the server, else its ip
+        # (ServerDnsAddresses v4.7.10:30-40), which ServerRef.public_ips puts into
+        # the DNS gate's address set (ApplicationsController v4.7.0:2003,2243,2477,2617,2753;
         # ServicesController v4.7.0:617,809; ResourceDnsRecords v4.7.0:50-53,158-181).
         # At v4.6.0 only a domain PATCH queued one (:3871, ServicesController :1341).
         # CREATE carries no custom host, so these are the target's OWN hosts; proxied
@@ -421,6 +423,21 @@ FEATURES: Mapping[str, Gate] = MappingProxyType(
         # whenever no row has that key (Service::saveComposeConfigs v4.7.10:1724-1727,
         # cabf01cc2; absent at v4.7.6). Locked-value recovery counts it as Coolify's.
         "service_env_resource_uuid": Gate(since=(4, 7, 7)),
+        # A resource DELETE removes its volume-backup ARCHIVES only when asked
+        # (`delete_backups`, default false: DeleteResourceJob v4.7.10:52, :129-131,
+        # ce06a7981; its schedules still go, :154). Before, every delete ran
+        # deleteScheduledVolumeBackups (v4.3.0:49,123-137 .. v4.7.6:125,188).
+        "delete_removes_volume_backups": Gate(since=(4, 3, 0), until=(4, 7, 7)),
+        # An application create or update validates health_check_return_code as
+        # an integer 100-599 and health_check_response_text as at most 255
+        # characters without control characters (api.php v4.7.10:327,329,
+        # e9dfd0dfb; 'numeric' and 'string|nullable' at v4.7.6:310,312).
+        "health_check_validated": Gate(since=(4, 7, 7)),
+        # GET /services/{uuid}/storages answers 500 for a service with any file
+        # storage: it overwrites resource_type with 'application'/'database' and
+        # then loads the morph from it (ServicesController v4.7.7:52, v4.7.9:2487-2499;
+        # fixed by 3e0c7724a in v4.7.10). CREATE reads the target's back.
+        "service_storages_list_broken": Gate(since=(4, 7, 7), until=(4, 7, 10)),
     }
 )
 

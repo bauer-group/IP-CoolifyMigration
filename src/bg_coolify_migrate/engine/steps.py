@@ -2683,7 +2683,9 @@ async def _server_addresses(server: ServerRef) -> frozenset[str]:
     hostname, and the wildcard base is the public address custom records really
     point at.
     """
-    return await dns_resolve.server_addresses(server.ip, server.wildcard_domain or None)
+    return await dns_resolve.server_addresses(
+        server.ip, server.wildcard_domain or None, server.public_ips
+    )
 
 
 def _refuse_hosts_bound_to_source(

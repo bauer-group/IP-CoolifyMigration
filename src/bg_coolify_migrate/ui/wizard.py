@@ -283,7 +283,7 @@ def confirm_destructive(plan: MigrationPlan) -> bool:
         f"volumes on [host]{escape(plan.source_server.name)}[/host] after the target is "
         "verified.\nThis is the only irreversible step. Everything else can be rolled back.",
     )
-    if names := plan.volume_backup_resources:
+    if names := plan.volume_backup_archives_deleted:
         console.print(f"[warn]{escape(schedules.volume_backup_delete_caveat(names))}[/warn]")
     typed = _ask(
         questionary.text(

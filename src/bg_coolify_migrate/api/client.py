@@ -790,6 +790,13 @@ class CoolifyClient:
         The default stays False. Upstream defaults to true, but a tool whose whole
         purpose is not losing data should not inherit a destructive default: an
         orphaned volume is recoverable, a deleted one is not.
+
+        Never ``delete_backups`` (4.7.7+, default false: DeleteResourceJob
+        v4.7.10:52, :129-131): it deletes the resource's database dumps and
+        volume-backup archives, on the server and in every backup storage. A
+        rollback also runs after a SUCCEEDED run, and then a target's backups are
+        the last copy of post-cutover data — the same reason ``delete_s3`` is
+        never sent.
         """
         return await self.delete(
             f"/{collection}/{uuid}",

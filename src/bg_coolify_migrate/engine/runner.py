@@ -281,11 +281,12 @@ async def _dns_after_rollback(
     if not hosts:
         return [], {}
     try:
+        target, source = ctx.plan.target_server, ctx.plan.source_server
         target_ips = await dns_resolve.server_addresses(
-            ctx.plan.target_server.ip, ctx.plan.target_server.wildcard_domain or None
+            target.ip, target.wildcard_domain or None, target.public_ips
         )
         source_ips = await dns_resolve.server_addresses(
-            ctx.plan.source_server.ip, ctx.plan.source_server.wildcard_domain or None
+            source.ip, source.wildcard_domain or None, source.public_ips
         )
         now = await dns_resolve.resolve_hosts(sorted(hosts))
     except Exception as exc:  # the rollback is done; this only adds advice

@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from bg_coolify_migrate.domain import schedules
 from bg_coolify_migrate.domain.compose import MountClass
+from bg_coolify_migrate.domain.coolify_versions import supports
 from bg_coolify_migrate.domain.drift import RebuildDriftReport
 from bg_coolify_migrate.domain.kinds import BuildPack, DatabaseEngine, GitAuth, ResourceKind
 from bg_coolify_migrate.domain.manifest import VolumeManifest
@@ -94,6 +95,11 @@ class ServerRef(BaseModel):
     """A log drain is on for this server (Server::isLogDrainEnabled: New Relic,
     Axiom, custom or CloudWatch). From 4.5.1 a database on it can have its own
     log drain turned on through the API; without it Coolify refuses that."""
+    public_ips: tuple[str, ...] = ()
+    """The server's public IPv4/IPv6 as set in Coolify (4.7.7+,
+    ``settings.public_ipv4``/``public_ipv6``, migration 2026_11_16_120000): what
+    Coolify's own DNS records and domain checks point at instead of ``ip``
+    (ServerDnsAddresses v4.7.10:30-40). Read by key presence; empty before."""
 
 
 class HostBaseline(BaseModel):
@@ -384,6 +390,15 @@ class MigrationPlan(BaseModel):
         return tuple(r.snapshot.name for r in self.resources if r.manifest.items)
 
     @property
+    def volume_backup_archives_deleted(self) -> tuple[str, ...]:
+        """The :attr:`volume_backup_resources` whose archives a DELETE finalize
+        also deletes: on 4.3.0 .. 4.7.6, or an unknown release
+        (``delete_removes_volume_backups``). From 4.7.7 a delete keeps them."""
+        if not supports("delete_removes_volume_backups", self.instance_version):
+            return ()
+        return self.volume_backup_resources
+
+    @property
     def total_bytes(self) -> int:
         return sum(r.manifest.total_bytes for r in self.resources)
 
@@ -463,7 +478,8 @@ class MigrationPlan(BaseModel):
         out.extend(
             schedules.volume_backup_notes(
                 self.volume_backup_resources,
-                deletes_source=self.finalize_policy is FinalizePolicy.DELETE,
+                deletes_source=self.finalize_policy is FinalizePolicy.DELETE
+                and bool(self.volume_backup_archives_deleted),
             )
         )
         for r in self.resources:

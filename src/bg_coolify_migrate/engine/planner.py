@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import ipaddress
 from collections.abc import Iterable, Sequence
 from typing import Any
 
@@ -129,7 +130,25 @@ def server_ref(server: dict[str, Any]) -> ServerRef:
         wildcard_domain=wildcard,
         prunes_unused_volumes=prunes,
         docker_cleanup=cleanup,
+        public_ips=_public_ips(settings),
     )
+
+
+def _public_ips(settings: object) -> tuple[str, ...]:
+    """``settings.public_ipv4`` / ``public_ipv6`` (4.7.7+, ServerSetting v4.7.10,
+    not hidden): IP literals only — a value that is none is no address of ours."""
+    if not isinstance(settings, dict):
+        return ()
+    found: list[str] = []
+    for key in ("public_ipv4", "public_ipv6"):
+        value = settings.get(key)
+        if not isinstance(value, str) or not value.strip():
+            continue
+        try:
+            found.append(str(ipaddress.ip_address(value.strip())))
+        except ValueError:
+            continue
+    return tuple(found)
 
 
 async def find_server(api: CoolifyClient, name_or_uuid: str) -> dict[str, Any]:
@@ -925,9 +944,11 @@ async def build_plan(
         snapshot = snapshot.model_copy(update={"server_uuid": server_uuid})
 
         api_storages: dict[str, Any] | None = None
+        storages_unread = False
         try:
             api_storages = await api.get_storages(collection, snapshot.uuid)
         except Exception as exc:
+            storages_unread = True
             log.debug("planner.storages_unavailable", uuid=snapshot.uuid, error=str(exc)[:120])
 
         manifest = await build_manifest(
@@ -1055,6 +1076,9 @@ async def build_plan(
                 or None
             )
             warnings.extend(fidelity.service_warnings(full, version=coolify_version))
+            refusals.extend(
+                fidelity.service_storages_refusals(unread=storages_unread, version=coolify_version)
+            )
             refusals.extend(fidelity.service_refusals(full, version=coolify_version))
             # A part that left the compose (4.7.0+) is not on the target: refused
             # while it holds a custom host or a migrated volume.
@@ -1270,8 +1294,12 @@ async def _elsewhere_note(
     if not any(entry.addresses for entry in baseline):
         return None
     try:
-        source_ips = await dns_resolve.server_addresses(source.ip, source.wildcard_domain or None)
-        target_ips = await dns_resolve.server_addresses(target.ip, target.wildcard_domain or None)
+        source_ips = await dns_resolve.server_addresses(
+            source.ip, source.wildcard_domain or None, source.public_ips
+        )
+        target_ips = await dns_resolve.server_addresses(
+            target.ip, target.wildcard_domain or None, target.public_ips
+        )
     except Exception as exc:  # diagnostics only, never fatal
         log.debug("planner.server_addresses_unavailable", error=str(exc)[:120])
         return None

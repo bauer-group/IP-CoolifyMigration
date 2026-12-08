@@ -310,3 +310,38 @@ class TestConfirmDestructive:
         assert confirm_destructive(plan) is True
         said = " ".join(out.getvalue().split())
         assert ("volume backups of ['postgres']" in said and "backup storage" in said) is possible
+
+    @pytest.mark.parametrize(("version", "said_it"), [("4.7.6", True), ("4.7.7", False)])
+    def test_from_4_7_7_a_delete_keeps_the_archives(
+        self, monkeypatch: pytest.MonkeyPatch, version: str, said_it: bool
+    ) -> None:
+        """4.7.7 deletes them only on `delete_backups` (DeleteResourceJob
+        v4.7.10:129-131), which this tool never sends."""
+        out = io.StringIO()
+        console = Console(theme=THEME, file=out, width=400)
+        monkeypatch.setattr(wizard, "get_console", lambda **_kw: console)
+        _patch(monkeypatch, "text", "shop")
+        with_volume = VolumeManifest(
+            items=(
+                VolumeItem(
+                    mount_class=MountClass.NAMED,
+                    decision=Decision.MIGRATE,
+                    reason="named volume",
+                    source_path="/var/lib/docker/volumes/db1-data/_data",
+                    mount_path="/data",
+                ),
+            )
+        )
+        base = _plan(policy=FinalizePolicy.DELETE)
+        plan = base.model_copy(
+            update={
+                "volume_backups_possible": True,
+                "coolify_version": version,
+                "resources": (base.resources[0].model_copy(update={"manifest": with_volume}),),
+            }
+        )
+
+        assert confirm_destructive(plan) is True
+        said = " ".join(out.getvalue().split())
+        assert ("every archive the volume backups" in said) is said_it
+        assert any("every archive" in w for w in plan.warnings) is said_it
