@@ -1,6 +1,30 @@
 # CHANGELOG
 
 
+## v2.16.0 (2026-12-08)
+
+### Bug Fixes
+
+- **engine**: Told skipped starts by their message
+  ([`a00e833`](https://github.com/bauer-group/IP-CoolifyMigration/commit/a00e8334dd48d96082db1354b2207f97f8f7a282))
+
+- **env**: Carried env values the 4.7.7 way
+  ([`d6e1c5f`](https://github.com/bauer-group/IP-CoolifyMigration/commit/d6e1c5fd1758c26537de4855e07b88940ea0d1e9))
+
+- **plan**: Followed Coolify 4.7.7's API changes
+  ([`f19b28c`](https://github.com/bauer-group/IP-CoolifyMigration/commit/f19b28c434c271e0e2800077d5582e3799f31edf))
+
+### Documentation
+
+- Update README.MD [automated]
+  ([`b29368f`](https://github.com/bauer-group/IP-CoolifyMigration/commit/b29368f3de906900be29406e483bebdaebbdeb9c))
+
+### Features
+
+- **versions**: Validated Coolify 4.7.10
+  ([`b2054d9`](https://github.com/bauer-group/IP-CoolifyMigration/commit/b2054d93cd6b98e3908065833e2a8e3aebc6419c))
+
+
 ## v2.15.0 (2026-11-11)
 
 ### Bug Fixes
