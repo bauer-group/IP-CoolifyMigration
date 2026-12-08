@@ -282,10 +282,13 @@ FEATURES: Mapping[str, Gate] = MappingProxyType(
         # Databases never: useExactEscaping returns false for them (:159-161).
         "legacy_json_multiline_exact": Gate(since=(4, 7, 0)),
         # TrimStrings no longer trims an env `value` / `data.*.value`
-        # (TrimStrings v4.7.0:18-20); the model trims a single-line value itself
-        # (withoutEdgeWhitespace, EnvironmentVariable v4.7.0:894-899, set :907, get
-        # :880-887). ConvertEmptyStringsToNull still nulls '' (Kernel v4.7.0:66),
-        # so ' ' is the one body that arrives and is stored as ''.
+        # (TrimStrings v4.7.0:18-20, v4.7.10:20-21); the model trims a single-line
+        # value itself: every edge whitespace up to 4.7.6 (withoutEdgeWhitespace,
+        # EnvironmentVariable v4.7.0:894-899, set :907, get :880-887), only edge
+        # line breaks from 4.7.7 (withoutEdgeLineBreaks v4.7.10:907-913, f73cbb972:
+        # spaces and tabs stay). ConvertEmptyStringsToNull still nulls '' (Kernel
+        # v4.7.0:66), so "\n" is the body that arrives and is stored as '' on both
+        # (' ' did up to 4.7.6 and is stored as ' ' from 4.7.7).
         "env_value_untrimmed": Gate(since=(4, 7, 0)),
         # resolveSharedEnvironmentVariables resolves {{server.X}} against the
         # resource's server (shared.php v4.7.0:6011-6012; no server branch at
@@ -414,6 +417,10 @@ FEATURES: Mapping[str, Gate] = MappingProxyType(
         # template the image lacks, which v4.7.1's Dockerfile adds — so there "If
         # the scan cannot run" alone decides (SecurityGate :52-62).
         "deploy_image_scan_gate": Gate(since=(4, 7, 0)),
+        # A service's .env carries COOLIFY_RESOURCE_UUID={uuid}, a line of no row,
+        # whenever no row has that key (Service::saveComposeConfigs v4.7.10:1724-1727,
+        # cabf01cc2; absent at v4.7.6). Locked-value recovery counts it as Coolify's.
+        "service_env_resource_uuid": Gate(since=(4, 7, 7)),
     }
 )
 

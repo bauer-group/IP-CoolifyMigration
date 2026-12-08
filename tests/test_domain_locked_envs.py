@@ -176,6 +176,25 @@ class TestGoldenLines:
         env = row("K", "x", version="4.3.10", is_literal=True)
         assert le.decode("'v'", env, FileKind.COMPOSE) == "v"
 
+    def test_database_legacy_row_with_edge_spaces_written_exact(self) -> None:
+        """4.7.7 writes such a row exact on every path (f73cbb972); nothing to
+        escape, so both forms are the same line and the same value."""
+        env = row("K", "x", version="4.4.7")
+        assert le.decode(" ab ", env, FileKind.COMPOSE) == " ab "
+        assert le.decode("\tab", env, FileKind.COMPOSE) == "\tab"
+
+    def test_database_legacy_edge_spaces_and_an_escape_pair_is_refused(self) -> None:
+        """' a\\\\b' is the exact line of ' a\\\\b' and the legacy line of ' a\\b'
+        (escapeEnvVariables doubles the backslash): two values, so none."""
+        env = row("K", "x", version="4.4.7")
+        assert le.decode(" a\\\\b", env, FileKind.COMPOSE) is None
+
+    def test_database_legacy_without_edge_spaces_is_unchanged(self) -> None:
+        env = row("K", "x", version="4.4.7")
+        assert le.decode("a\\\\b", env, FileKind.COMPOSE) == "a\\b"
+        assert le.written_forms(env, "a\\b", FileKind.COMPOSE) == ("a\\\\b",)
+        assert le.written_forms(env, " a ", FileKind.COMPOSE) == (" a ", " a ")
+
     def test_database_exact_non_interpolating(self) -> None:
         assert le.decode("a$$b", row("K", "x", is_literal=True), FileKind.COMPOSE) == "a$b"
 
@@ -360,6 +379,25 @@ class TestRules:
             compose="services:\n  db:\n    image: x\n",
         )
         assert "TOKEN" in stray.unrecoverable
+
+    @pytest.mark.parametrize(
+        ("version", "trusted"), [((4, 7, 7), True), ((4, 7, 6), False), (None, False)]
+    )
+    def test_a_4_7_7_service_file_names_its_resource_uuid(
+        self, version: tuple[int, int, int] | None, trusted: bool
+    ) -> None:
+        """4.7.7 writes COOLIFY_RESOURCE_UUID={uuid} when no row has the key
+        (Service::saveComposeConfigs v4.7.10:1724-1727): Coolify's own line there,
+        a stranger's before (or on a release nobody can name)."""
+        envs = [row("TOKEN", version="4.4.7")]
+        text = dotenv(
+            [("SERVICE_NAME_DB", "db"), ("COOLIFY_RESOURCE_UUID", "svc1"), ("TOKEN", "x")]
+        )
+        rec = recover_service(
+            envs, text, compose="services:\n  db:\n    image: x\n", version=version
+        )
+        assert (rec.recovered.get("TOKEN") == "x") is trusted
+        assert ("TOKEN" in rec.unrecoverable) is not trusted
 
     @pytest.mark.parametrize("compose", ["services: [", "x: 1\n", None])
     def test_an_unknown_compose_falls_back_to_the_prefix(self, compose: str | None) -> None:

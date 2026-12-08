@@ -351,8 +351,9 @@ def written_forms(
     writes some legacy rows of applications and services exact after all — from
     4.6.0 a compose reference like ``FOO=${FOO:-}`` and a literal or multiline
     value holding a quote (v4.6.0:153-189), from 4.7.0 also a JSON object or
-    array holding a newline, whatever its flags (v4.7.0:179-192). Never a
-    database's (:159-161), whose file is no dotenv.
+    array holding a newline, whatever its flags (v4.7.0:179-192). A database's
+    (:159-161), whose file is no dotenv, only from 4.7.7 and only for a value
+    with single-line edge whitespace (:func:`has_single_line_edge_whitespace`).
 
     Both forms are accepted for every legacy dotenv row, without the release, the
     flags or the compose that decide which one it got, because they cannot
@@ -369,7 +370,24 @@ def written_forms(
     old = legacy_format(env, value) if legacy is None else legacy
     if kind is FileKind.DOTENV:
         return (old, escape_compose_env_file_value(value, allow))
+    if has_single_line_edge_whitespace(value):
+        return (old, value if allow else escape_dollar_sign(value))
     return (old,)
+
+
+def has_single_line_edge_whitespace(value: str) -> bool:
+    """HasSecretManager::hasSingleLineEdgeWhitespace (v4.7.10:188-191, f73cbb972).
+
+    From 4.7.7 a LEGACY row whose single-line value has edge whitespace is
+    written exact on every path, a database's compose included
+    (useExactEscaping v4.7.10:155-159 asks it before the database exit), because
+    the old line lost those spaces. A database's legacy row therefore has two
+    forms for such a value, accepted without the release: :func:`decode` keeps
+    only a line exactly one value explains, so a line both forms could have
+    written (an escape pair inside) is refused, never guessed. PHP's ``trim``
+    characters; a value holding a line break is not single-line.
+    """
+    return "\n" not in value and value != value.strip(_PHP_WHITESPACE)
 
 
 def encode(env: Mapping[str, Any], value: str, kind: FileKind) -> str:
@@ -399,6 +417,11 @@ def decode(raw: str, env: Mapping[str, Any], kind: FileKind) -> str | None:
             candidates.add(unquoted)
     elif not legacy:
         candidates.update({raw, raw.replace("$$", "$")})
+    else:
+        # 4.7.7+: a database's legacy row with edge whitespace is written exact.
+        candidates.update(
+            v for v in (raw, raw.replace("$$", "$")) if has_single_line_edge_whitespace(v)
+        )
     if legacy:
         if raw.startswith(("{", "[")) and is_json(raw):
             candidates.add(raw)
@@ -840,6 +863,12 @@ def _inspect(
             names = _compose_service_keys(compose, ("SERVICE_NAME_",))
             generated = names or frozenset()
             prefixes = ("SERVICE_NAME_",) if names is None else ()
+            if supports("service_env_resource_uuid", version, if_unknown=False):
+                # 4.7.7+ writes COOLIFY_RESOURCE_UUID={uuid} after the SERVICE_NAME_
+                # lines whenever no row has that key (Service::saveComposeConfigs
+                # v4.7.10:1724-1727) — Coolify's line, not a stranger's. A file
+                # written before the upgrade has none: never written for sure.
+                generated = generated | {"COOLIFY_RESOURCE_UUID"}
         rows = frozenset(str(e["key"]) for e in written)
         for key, records in parsed.records.items():
             expected = _expected_key(

@@ -27,6 +27,7 @@ from bg_coolify_migrate.domain.locked_envs import FileKind, SourceConfig
 V47 = (4, 7, 0)
 V471 = (4, 7, 1)
 V46 = (4, 6, 0)
+V4710 = (4, 7, 10)
 
 _ABSENT = object()
 
@@ -48,18 +49,19 @@ _PASSTHROUGH = "services:\n  a:\n    environment:\n      - OPT\n"
 
 
 class TestEmptyValuesCarried:
-    """ConvertEmptyStringsToNull nulls '' on every release; from 4.7.0 ' ' gets
-    through TrimStrings and the model trims it to ''."""
+    """ConvertEmptyStringsToNull nulls '' on every release; from 4.7.0 a line
+    break gets through TrimStrings and the model strips it to '' (a space did up
+    to 4.7.6; from 4.7.7 the model keeps spaces)."""
 
-    @pytest.mark.parametrize("version", [V47, V471])
+    @pytest.mark.parametrize("version", [V47, V471, V4710])
     @pytest.mark.parametrize(
         "flags", [{}, {"is_literal": True}, {"is_multiline": True}, {"is_preview": True}]
     )
-    def test_an_empty_value_is_sent_as_one_space(
+    def test_an_empty_value_is_sent_as_one_line_break(
         self, version: tuple[int, int, int], flags: dict[str, bool]
     ) -> None:
         entries = build_env_entries([_env("OPT", "", **flags)], version=version)
-        assert _value_of(entries, "OPT") == " "
+        assert _value_of(entries, "OPT") == "\n"
 
     @pytest.mark.parametrize("version", [V46, (4, 5, 0), None])
     def test_older_and_unknown_releases_keep_the_empty_string(
@@ -87,7 +89,7 @@ class TestEmptyValuesCarried:
 
     def test_services_too(self) -> None:
         entries = build_env_entries([_env("OPT", "")], collection="services", version=V47)
-        assert _value_of(entries, "OPT") == " "
+        assert _value_of(entries, "OPT") == "\n"
 
 
 class TestEmptyValueWarning:
