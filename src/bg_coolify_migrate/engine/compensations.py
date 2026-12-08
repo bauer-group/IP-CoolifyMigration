@@ -473,7 +473,8 @@ async def undo_quiesce(ctx: MigrationContext, undo_info: dict[str, Any]) -> None
         deployment = deployment_uuid_of(answer) if snapshot.collection == "applications" else None
         if deployment is None:
             # A database or a service queues no deployment, and a "skipped" answer
-            # names none (a deployment of that commit is already queued or running;
+            # names none of ours (a deployment of that commit is already queued or
+            # running - from 4.7.10 the answer names THAT one, deployment_uuid_of;
             # a recorded restart of ours that stands is watched, never asked
             # again): nothing to watch, so accepted is all there is to know.
             _journal_restarted(ctx, snapshot.uuid, snapshot.name)

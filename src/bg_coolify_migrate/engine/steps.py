@@ -2871,11 +2871,12 @@ async def step_start_target(ctx: MigrationContext) -> dict[str, Any]:
     * a service's or database's 400 "already running" (``AlreadyRunning``): its
       status column reads 'running', and a target this run never started reads
       'exited';
-    * an application's 200 without a ``deployment_uuid``: Coolify skipped the
-      start because a deployment of the same commit is already queued or running
-      for it (applications.php v4.1.2:47-64, v4.7.2:65-78), and the answer drops
-      that deployment's uuid (ApplicationsController v4.1.2:3597-3604,
-      v4.7.2:4970-4977). HEALTHCHECK would have had nothing of ours to watch.
+    * an application's "skipped" 200 (``deployments.SKIPPED_MESSAGE``): Coolify
+      skipped the start because a deployment of the same commit is already
+      queued or running for it (applications.php v4.1.2:47-64, v4.7.10:69-79).
+      Up to 4.7.9 the answer drops that deployment's uuid (ApplicationsController
+      v4.1.2:3597-3604, v4.7.2:4970-4977); from 4.7.10 it names it (v4.7.10:4980-4985)
+      — someone else's deployment, which HEALTHCHECK must never take for ours.
 
     A resumed START asks again only what its journal does not show accepted: an
     application whose deployment is journalled keeps it (asking again would be

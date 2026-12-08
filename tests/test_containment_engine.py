@@ -369,6 +369,31 @@ class TestStart:
         assert detail[START_REQUESTED] == ["db2", "tgt1"]
         assert detail[STARTED_EARLY] == ["tgt1"]
 
+    async def test_a_4_7_10_skip_naming_the_other_deployment_is_an_early_start(
+        self, ctx: MigrationContext, respx_mock: respx.Router
+    ) -> None:
+        """From 4.7.10 a skipped start names the deployment already queued
+        (62a1cabb6). It is someone else's: never journalled as START's own."""
+        ctx.plan = _app_plan()
+        ctx.target_uuids["app1"] = "tgt1"
+        respx_mock.post(f"{BASE}/databases/db2/start").mock(
+            return_value=httpx.Response(200, json={"message": "queued"})
+        )
+        respx_mock.post(f"{BASE}/applications/tgt1/start").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "message": "Deployment already queued for this commit.",
+                    "deployment_uuid": "someone-elses",
+                },
+            )
+        )
+        with pytest.raises(TargetStartedEarly, match="one this run did not ask for"):
+            await steps.step_start_target(ctx)
+        detail = _start_detail(ctx)
+        assert detail[STARTED_EARLY] == ["tgt1"]
+        assert "deployments" not in detail
+
     async def test_a_target_found_running_refuses_before_any_start(
         self, ctx: MigrationContext, respx_mock: respx.Router
     ) -> None:

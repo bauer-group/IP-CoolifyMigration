@@ -115,14 +115,28 @@ def read_deployment(uuid: str, row: Any) -> Deployment:
     )
 
 
-def deployment_uuid_of(answer: Any) -> str | None:
-    """The ``deployment_uuid`` of a ``/start`` or ``/restart`` answer, if it has one.
+#: What Coolify answers a ``/start`` or ``/restart`` it skipped because a deployment
+#: of the same commit is already queued or running: the same text at every tag
+#: this tool supports (applications.php v4.1.2:58, v4.7.10:76).
+SKIPPED_MESSAGE = "Deployment already queued for this commit."
 
-    A "skipped" answer — a deployment of the same commit already queued — carries
-    only a message (ApplicationsController v4.1.2:3597-3604, v4.7.0:4970-4977), and
-    databases and services queue no deployment at all: nothing to watch.
+
+def deployment_uuid_of(answer: Any) -> str | None:
+    """The ``deployment_uuid`` of a ``/start`` or ``/restart`` that queued one.
+
+    A "skipped" answer queued nothing. Up to 4.7.9 it carries only its message
+    (ApplicationsController v4.1.2:3597-3604, v4.7.9:4976-4983); from 4.7.10 it
+    also names the deployment that was ALREADY queued or running (62a1cabb6,
+    v4.7.10:4980-4985 start, :5179-5184 restart) — someone else's, never ours. So
+    the message decides, on every release, and a missing uuid still means none.
+    Databases and services queue no deployment at all: nothing to watch.
     """
-    uuid = answer.get("deployment_uuid") if isinstance(answer, dict) else None
+    if not isinstance(answer, dict):
+        return None
+    message = answer.get("message")
+    if isinstance(message, str) and message.strip() == SKIPPED_MESSAGE:
+        return None
+    uuid = answer.get("deployment_uuid")
     return uuid if isinstance(uuid, str) and uuid else None
 
 
@@ -130,10 +144,12 @@ def judge(uuid: str, deployment: Deployment | None) -> Verdict:
     """What one deployment's row says. ``None`` is a 404: Coolify has no such row.
 
     A 404 on a route that exists everywhere is an answer, not an old release:
-    ``/start`` and ``/restart`` mint the uuid before they ask the queue, and answer
-    200 with it even when the queue was full and nothing was created
-    (applications.php v4.1.2:40-44, v4.7.0:58-63; action_deploy/action_restart
-    check only 'skipped').
+    up to 4.7.9 ``/start`` and ``/restart`` mint the uuid before they ask the
+    queue, and answer 200 with it even when the queue was full and nothing was
+    created (applications.php v4.1.2:40-44, v4.7.0:58-63; action_deploy and
+    action_restart check only 'skipped'). From 4.7.10 a full queue is a 429
+    (ApplicationsController v4.7.10:4977-4979, :5176-5178), which the client
+    retries and then raises: nothing was queued either way.
     """
     if deployment is None:
         return Verdict(

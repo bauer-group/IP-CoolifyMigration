@@ -249,6 +249,10 @@ class TestDeploymentUuidOf:
         "answer",
         [
             {"message": "Deployment already queued for this commit."},
+            # 4.7.10 (62a1cabb6): a skip names the deployment already queued -
+            # someone else's, never one to watch as ours.
+            {"message": "Deployment already queued for this commit.", "deployment_uuid": "dep0"},
+            {"message": " Deployment already queued for this commit. ", "deployment_uuid": "d"},
             {"message": "Database restarting request queued."},
             {"deployment_uuid": ""},
             None,
@@ -312,6 +316,43 @@ class TestGetDeployment:
         async with CoolifyClient(HOST, "tok", max_retries=0) as api:
             with pytest.raises(CoolifyApiError):
                 await api.get_deployment("dep1")
+
+
+class TestAFullQueue:
+    """4.7.10 answers a full deployment queue with 429 instead of 200 and a uuid
+    nothing was queued under (ApplicationsController v4.7.10:4977-4979)."""
+
+    async def test_is_retried_then_raised_never_a_deployment(
+        self, respx_mock: respx.Router, no_sleep: list[float]
+    ) -> None:
+        full = httpx.Response(
+            429,
+            json={
+                "message": "Deployment queue is full. Please wait for existing "
+                "deployments to complete."
+            },
+        )
+        start = respx_mock.post(f"{BASE}/applications/tgt1/start").mock(return_value=full)
+        async with CoolifyClient(HOST, "tok", max_retries=2) as api:
+            with pytest.raises(CoolifyApiError) as excinfo:
+                await api.start("applications", "tgt1")
+        assert excinfo.value.status_code == 429
+        assert start.call_count == 3
+
+    async def test_a_slot_freed_while_retrying_is_a_deployment(
+        self, respx_mock: respx.Router, no_sleep: list[float]
+    ) -> None:
+        respx_mock.post(f"{BASE}/applications/tgt1/start").mock(
+            side_effect=[
+                httpx.Response(429, json={"message": "Deployment queue is full."}),
+                httpx.Response(
+                    200, json={"message": "Deployment request queued.", "deployment_uuid": "d1"}
+                ),
+            ]
+        )
+        async with CoolifyClient(HOST, "tok", max_retries=2) as api:
+            answer = await api.start("applications", "tgt1")
+        assert d.deployment_uuid_of(answer) == "d1"
 
 
 # ── START and HEALTHCHECK ────────────────────────────────────────────────────
@@ -766,6 +807,24 @@ class TestRestartWatchesItsDeployment:
             )
         )
         await compensations.undo_quiesce(ctx, {})
+        assert _restart_records(ctx) == [{"compensation": "restart_source", "restarted": "app1"}]
+
+    async def test_a_4_7_10_skip_naming_another_deployment_is_not_watched(
+        self, ctx: MigrationContext, respx_mock: respx.Router
+    ) -> None:
+        _stopped(ctx)
+        respx_mock.post(f"{BASE}/applications/app1/restart").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "message": "Deployment already queued for this commit.",
+                    "deployment_uuid": "someone-elses",
+                },
+            )
+        )
+        watched = respx_mock.get(f"{BASE}/deployments/someone-elses")
+        await compensations.undo_quiesce(ctx, {})
+        assert not watched.called
         assert _restart_records(ctx) == [{"compensation": "restart_source", "restarted": "app1"}]
 
 
