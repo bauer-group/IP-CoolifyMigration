@@ -143,8 +143,20 @@ from bg_coolify_migrate.domain.versions import Version
 #: instance database (shared.php v4.7.5:1834-1847), and CleanupDatabase prunes
 #: failed backup executions, which the client drops anyway. Canaries green against
 #: v4.7.5.
+#:
+#: 2026-12-07: v4.7.6 through v4.7.10 read against v4.7.5 (277 commits, 155 files
+#: in the paths this tool reads; v4.7.6 only moves Laravel to 12.71.0, nearly
+#: everything else is v4.7.7). Answered in code: a skipped /start or /restart
+#: names the deployment already queued (v4.7.10) and a full queue is a 429; an
+#: empty env value is sent as a line break (4.7.7 keeps edge spaces); a database's
+#: legacy env row with edge whitespace is written exact; a service's .env names its
+#: uuid; a delete keeps volume-backup archives; the health check's code and text
+#: are validated; 4.7.7-4.7.9 cannot list a service's storages; servers name their
+#: public IPs. Stop/start/restart guards, labels, volume names, CleanupDocker, the
+#: scheduler and backup skips, the name rules and the DNS release path are
+#: unchanged. Canaries green against v4.7.10.
 VALIDATED_MIN: Version = (4, 1, 2)
-VALIDATED_MAX: Version = (4, 7, 5)
+VALIDATED_MAX: Version = (4, 7, 10)
 
 
 def format_version(version: Version) -> str:

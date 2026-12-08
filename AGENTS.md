@@ -175,7 +175,9 @@ decision, the decision is in the wrong layer.
   gate's proof (`containment.judged_from`), never from the stop request.
 - **Stopping a target in a rollback?** End its deployments first
   (`compensations._settle_target_deployments`): an application's `/stop` cancels
-  none, and DeleteResourceJob cancels only a preview's.
+  none, and DeleteResourceJob cancels only a preview's (up to 4.7.6; from 4.7.7
+  the application's own too, DeleteResourceJob v4.7.10:75, :258-293 — the settle
+  stays for every older release).
 - **Touching a domain of a source or a target?** Make-before-break, always: a
   custom hostname must have a live holder of ours at every instant. The target
   claims it first (scoped `force_domain_override`, `domains.only_own_holders` —
@@ -214,7 +216,8 @@ decision, the decision is in the wrong layer.
 First checked against `coollabsio/coolify@main`; re-checked against the release
 tags v4.1.2 through v4.5.0 (2026-10-26), v4.5.1 against v4.5.0 (2026-10-28),
 v4.6.0 against v4.5.2 (2026-11-05), v4.7.0 through v4.7.2 against v4.6.0
-(2026-11-09), and v4.7.3 through v4.7.5 against v4.7.2 (2026-11-10).
+(2026-11-09), v4.7.3 through v4.7.5 against v4.7.2 (2026-11-10), and v4.7.6
+through v4.7.10 against v4.7.5 (2026-12-07).
 Read upstream at a **release tag**, never `main` — see the 2.5.6 tags regression.
 What differs between releases lives in `domain/coolify_versions.py`, not here.
 
@@ -246,8 +249,10 @@ What differs between releases lives in `domain/coolify_versions.py`, not here.
   `""`" is never a fix. From 4.7.0 an env `value` / `data.*.value` is exempt from
   TrimStrings (TrimStrings v4.7.0:18-20) and the model trims instead: a
   single-line value loses its edge whitespace, a multi-line one is kept
-  byte-exact (`withoutEdgeWhitespace`, EnvironmentVariable v4.7.0:889-899). Every
-  other string, task names included, is still trimmed.
+  byte-exact (`withoutEdgeWhitespace`, EnvironmentVariable v4.7.0:889-899). From
+  4.7.7 only its edge LINE BREAKS: spaces and tabs stay (`withoutEdgeLineBreaks`,
+  v4.7.10:907-913, f73cbb972). Every other string, task names included, is
+  still trimmed.
 - **Multi-server applications are refused on every release.** Every
   `GET /applications/{uuid}` carries `additional_servers_count` (a global
   `withCount` scope, Application.php v4.1.2:244-249 .. v4.5.0:306-311); the
@@ -312,7 +317,10 @@ What differs between releases lives in `domain/coolify_versions.py`, not here.
   s3_storages table: HasS3Replicas v4.7.0:26-47), of the resource it deletes
   (`deleteScheduledVolumeBackups`, v4.3.0:49,123-137, v4.5.0:125,188-209). So
   FINALIZE DELETE destroys the source's volume-backup history; the plan says so
-  under a DELETE policy and the typed confirmation repeats it.
+  under a DELETE policy and the typed confirmation repeats it. Up to 4.7.6: from
+  4.7.7 a delete removes archives and dumps only with `delete_backups`
+  (DeleteResourceJob v4.7.10:52, :129-131, ce06a7981), which `delete_resource`
+  never sends, so the warning stops there (`delete_removes_volume_backups`).
 - **A domain PATCH only writes the database; the labels are baked at deploy.**
   `PATCH /applications/{uuid}` with `domains`/`docker_compose_domains` saves
   (and, read-only labels being the default, regenerates `custom_labels`) but
@@ -590,8 +598,9 @@ Everything below starts in v4.7.0 unless it says otherwise.
   (05e52fc41). `service_url_patch_splits_dotted_names` Gate(4.5.0, 4.7.0) refuses a
   dotted sub-application holding a non-generated host; a rename alone is no way out
   (the old part keeps its domain).
-- **Env values skip TrimStrings** (see the TrimStrings fact): `" "` arrives and is
-  stored as `""`, so `build_env_entries` sends it for an exactly empty value on a
+- **Env values skip TrimStrings** (see the TrimStrings fact): a lone line break
+  arrives and is stored as `""` on every 4.7 (a space only up to 4.7.6: 4.7.7
+  keeps it), so `build_env_entries` sends `"\n"` for an exactly empty value on a
   KNOWN 4.7+ (`env_value_untrimmed`) and the empty-value warning stops there; a
   preserved null still warns. A multi-line value keeps its edge whitespace.
 - **Legacy env rows written exact** (multi-line JSON from 4.7.0, HasSecretManager
@@ -693,6 +702,83 @@ Nothing to answer:
 - **`GET /servers/{uuid}/validate` answers 405** ("changed to a POST request")
   since at least 4.6.0 (routes/api.php v4.6.0:199-200). Only the e2e rig called
   it, now with POST.
+
+### Learned from the v4.7.5 -> v4.7.10 audit (release tags; e2e on a live 4.7.10)
+
+277 commits, 155 files in the paths this tool reads. v4.7.6 only moves Laravel to
+12.71.0; v4.7.8 and v4.7.9 touch nothing here (v4.7.9's SwitchToResourceTeam is
+web-only); everything below is v4.7.7 unless it says otherwise. Canaries green.
+
+- **A skipped `/start` or `/restart` names the deployment already queued**
+  (v4.7.10, 62a1cabb6; ApplicationsController v4.7.10:4980-4985, :5179-5184). START
+  told "someone else's deploy" by a missing `deployment_uuid`; it now tells it by
+  the skip message (`deployments.SKIPPED_MESSAGE`, the same text since v4.1.2), so
+  a foreign deployment is never watched as START's own. And a full queue is a
+  **429** there, not a 200 with a uuid nothing was queued under (:4977-4979): the
+  client retries it, then raises.
+- **Empty env values are sent as `"\n"`** (see the TrimStrings fact). `" "`
+  became a stored space on 4.7.7.
+- **A legacy env row with single-line edge whitespace is written exact on every
+  path, a database's compose included** (HasSecretManager v4.7.10:155-159,
+  :188-191, checked before the database exit). `locked_envs.written_forms`
+  accepts both forms for such a value; a line both could have written is refused.
+  Also new and NOT carried into warnings: a legacy plain value with an inner line
+  break is written exact (71f675c3c, :209) — the old-escaping warning can fire
+  for a row that is in fact exact (a false warning, nothing more).
+- **A service's .env gets `COOLIFY_RESOURCE_UUID={uuid}`** whenever no row has that
+  key (Service::saveComposeConfigs v4.7.10:1724-1727, cabf01cc2):
+  `service_env_resource_uuid` makes it Coolify's line, not an anomaly. The parser
+  no longer creates rows for Coolify-provided variables
+  (`isCoolifyProvidedComposeVariable`, parsers v4.7.10:616); an empty such row a
+  4.7.6 parser made is still carried verbatim — the source's state exactly, which
+  upstream asks operators to delete (not warned).
+- **A delete keeps volume-backup archives** unless `delete_backups` (the Docker
+  facts above); it now also cancels the application's own deployments.
+- **health_check_return_code is `integer|between:100,599` and
+  health_check_response_text `max:255` without control characters** on every
+  application create (api.php v4.7.10:327,329, e9dfd0dfb): refused at plan
+  (`fidelity._health_check_value_refusals`, `health_check_validated`).
+- **`GET /services/{uuid}/storages` answers 500 on 4.7.7-4.7.9** for a service
+  with a file storage (it overwrites `resource_type` and then loads the morph,
+  ServicesController v4.7.9:2487-2499; 3e0c7724a fixes it in v4.7.10). The plan
+  refuses such a service there (`service_storages_refusals`).
+- **Servers name their public IPv4/IPv6** (`settings.public_ipv4/6`, migration
+  2026_11_16_120000, not hidden): Coolify's own DNS records and domain checks use
+  them instead of `ip` (ServerDnsAddresses v4.7.10:30-40). `ServerRef.public_ips`
+  adds them to the DNS gate's address sets.
+- **A deployment can read `skipped`** (enum v4.7.10:12, an ended status), written
+  only by the GitHub PR webhook after `isPRDeployable()`; QUIESCE switches previews
+  off first. Where previews stay on, a containment checkpoint reports such a row
+  as a breach — fail-safe, left as is.
+- **Registry logins**: on a non-root server the deploy helper falls back to
+  `/root/.docker/config.json` (ADJ v4.7.10:3701-3745, 76b4abc4c), which
+  `GET /servers/{uuid}/registries` does not read: the login warning can fire for
+  a pull that works.
+- **Fail closed at CREATE, before the stop, not predicted by the plan:** a
+  short-syntax volume whose source is a variable now resolves against the
+  resource's env values (parsers v4.7.10:374-475; 4.7.8 too), and the target's
+  first parse has none, so one side can get a bind and the other a named volume —
+  CREATE's pairing rehearsal refuses; a raw-compose service create or compose
+  carry runs `docker compose config` on the TARGET (`ensureDockerComposeAccepted`,
+  ServicesController v4.7.10:797-811, :1351-1366; docker.php :2042-2048), and a
+  git compose app's `include:` is flattened on the host that loads it
+  (ComposeIncludeFlattener, Compose >= 2.25) — a 422 either way.
+- **Data migrations to know about**: `ws://`/`wss://` domain schemes are rewritten
+  to `http(s)://` in fqdn and compose domains (2026_11_15_150000) — a run journalled
+  before the upgrade would restore the old scheme, but PREFLIGHT refuses a run
+  whose release changed since PLAN; duplicate env rows are collapsed to one
+  (2026_11_15_140000) — a source .env written before still holds both lines, and
+  recovery refuses a duplicated key.
+
+Unchanged, re-read at v4.7.10: the Stop actions and their `docker rm -f`,
+StopApplication's `pullRequestId=0`, `defaultLabels`/`defaultDatabaseLabels`,
+the compose label merge order, `escapeDollarSign`, `env_file: .env`, volume names
+and POST /storages naming, the PG18 mount rule, database TLS rows, the `/start`
+"already running" guards and `/restart`'s lack of one (RestartDatabase now starts
+without StopDatabase; StartX stops and removes the old container itself),
+CleanupDocker, the scheduler's and DatabaseBackupJob's `running` skips,
+VolumeBackupJob, `GET /version`, the name and description rules, the server
+settings the plan reads, routes/api.php. `VALIDATED_MAX` = 4.7.10.
 
 ### v4.7.2 -> v4.7.5 (release tags): nothing to answer
 
@@ -922,7 +1008,9 @@ older releases get exactly what they got before.
   `real_value` IS the written form, v4.5.0 EnvironmentVariable.php:265-283);
   a mismatch means "redeploy/restart the source, then plan again".
 - **A preview deploy overwrites the application's .env** (configuration_dir does
-  not depend on the PR, v4.5.0 ADJ.php:282). `COOLIFY_CONTAINER_NAME=…-pr-N` or
+  not depend on the PR, v4.5.0 ADJ.php:282; up to 4.7.6 — from 4.7.7 a preview
+  deploys into `{uuid}-pr-N`, ADJ v4.7.10:378, 7b0411ab6, but a file it wrote
+  before the upgrade stays). `COOLIFY_CONTAINER_NAME=…-pr-N` or
   `SERVICE_NAME_*=…-pr-N` gives it away; recovery refuses that file.
 - **The app .env and a database compose are written with `tee`, non-atomically**
   (ADJ.php:2063, StartPostgresql.php:213): read twice in one SSH command, and only
