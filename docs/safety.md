@@ -107,7 +107,7 @@ gives you a faithful copy of corruption — so this is a hard failure with no
 That reasoning is about the **bytes**, not about the signal, and the check is
 scoped to match. QUIESCE records, before it stops anything, which containers
 mount the volumes in the manifest. A kill is fatal when the killed container is
-one of them. A kill of a container that owns none of the data being copied — an
+one of them, or one that record does not know. A kill of a container that owns none of the data being copied — an
 application server, a worker, a sidecar that ignores SIGTERM — is reported with
 its name and does not stop the migration: no byte it could have torn is going
 anywhere. Raise that resource's grace period anyway; an unclean stop is a bug in

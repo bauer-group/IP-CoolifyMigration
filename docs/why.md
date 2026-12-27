@@ -105,8 +105,8 @@ Nothing here is clever. It is the boring version, done carefully:
 3. **Trust the daemon, not the endpoint.** Every Coolify stop is a `dispatch()`
    that returns before anything stops, does not touch preview containers, and for
    services works from DB records rather than labels. We poll `docker ps -a` by
-   label until every container — previews included — is `exited` and not
-   SIGKILLed.
+   label until every container — previews included — is `exited`, and refuse
+   when one holding migrated data was SIGKILLed.
 4. **Verify both halves.** Content *and* metadata. A content-only hash cannot see
    the wrong `chown`, which is the exact corruption we are guarding against.
 5. **Journal everything, compensate in reverse.** The source is never destroyed

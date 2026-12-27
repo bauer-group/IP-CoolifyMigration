@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import shlex
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -1189,8 +1189,15 @@ async def step_quiesce(ctx: MigrationContext) -> dict[str, Any]:
         killed = await quiesce.killed_since(
             ctx.source_host, since=since, label_filters=observed_labels(ctx.plan)
         )
+        # What a poll saw counts as well: the log can lose events (it keeps 256),
+        # and from Coolify 4.7.13 a killed container stays listed for a moment.
+        logged = {name for name, _ in killed}
+        killed += [(n, quiesce.SIGKILL_EXIT) for n in report.killed_seen if n not in logged]
         if killed:
-            _refuse_if_killed_data_holder(ctx, killed)
+            known = {name for names in captured.values() for name in names}
+            _refuse_if_killed_data_holder(
+                ctx, killed, unaccounted={n for n, _ in killed if n not in known}
+            )
         ctx.journal.append("step_started", state="quiesce", detail={STOPPED_CLOCK: stopped})
     except MigrationError as exc:
         _name_source_pins(ctx, exc, source_pins)
@@ -1289,7 +1296,9 @@ async def _storages_or_none(
         return None
 
 
-def _refuse_if_killed_data_holder(ctx: MigrationContext, killed: list[tuple[str, int]]) -> None:
+def _refuse_if_killed_data_holder(
+    ctx: MigrationContext, killed: list[tuple[str, int]], *, unaccounted: Collection[str] = ()
+) -> None:
     """Fail the stop only when a SIGKILLed container owned bytes we are about to copy.
 
     Exit code 137 means the stop grace period elapsed and Docker killed the
@@ -1309,8 +1318,12 @@ def _refuse_if_killed_data_holder(ctx: MigrationContext, killed: list[tuple[str,
     A kill we let through is still reported — loudly, with names — because it
     means the resource's stop grace period is too short and the operator should
     know, even though this run is unaffected.
+
+    ``unaccounted`` are killed containers the pre-stop capture never saw: nothing
+    shows they held no data, so they are refused like a holder.
     """
     holders = {name for names in ctx.data_containers.values() for name in names}
+    holders.update(unaccounted)
     at_risk = sorted(name for name, _ in killed if name in holders)
     harmless = sorted(name for name, _ in killed if name not in holders)
 
@@ -1520,7 +1533,7 @@ async def _request_stop(ctx: MigrationContext) -> None:
             return
 
         report = await quiesce.snapshot(ctx.source_host, label_filters=observed_labels(ctx.plan))
-        if report.is_quiesced:
+        if not report.running:  # a kill is judged after the gate, not here
             log.info("quiesce.already_down", resources=len(refused))
             return
 

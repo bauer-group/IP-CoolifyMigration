@@ -51,7 +51,9 @@ Two prior tools solve this badly, and their bugs are our requirements:
    until an explicit finalize is what makes rollback always available.
 9. **Never swallow a stop failure, and never trust a stop endpoint.** Poll the
    Docker daemon by label, with `-a`, and require *every* container — previews
-   included — to be `exited` and not SIGKILLed.
+   included — to be `exited`. No container that holds migrated data, or that the
+   pre-stop capture never saw, may have been SIGKILLed; any other kill is reported,
+   not refused (owner's decision, 2026-12-27).
    A 400 "already stopped" is not a stop failure and is not a stop: Coolify
    reads it off a background-maintained column and dispatches nothing, so it
    refuses stacks that are serving traffic. `api.stop()` reports that as `False`

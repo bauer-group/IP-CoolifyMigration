@@ -249,8 +249,8 @@ async def inspect_state(host: RemoteHost, container: str) -> tuple[str, int | No
 
     Returns ``(STATE_GONE, None)`` if the container no longer exists. This is the
     normal outcome, not an edge case: callers reach us from a ``docker ps -a``
-    listing, and Coolify's stop is ``docker stop`` followed by ``docker rm -f``
-    in a single invocation — so a container listed as ``exited`` one round-trip
+    listing, and Coolify's stop is ``docker stop`` followed at once by
+    ``docker rm -f`` — so a container listed as ``exited`` one round-trip
     ago is routinely deleted by the time we ask about it. Raising here aborted
     migrations at the quiesce gate for the sole reason that the stop we asked for
     had worked.

@@ -390,7 +390,7 @@ class TestTheStopRecord:
             order.append(f"stop, recorded {stop_record.get(SOURCE_DEPLOYMENTS)}")
 
         async def stopped(*_a: Any, **_kw: Any) -> Any:
-            return SimpleNamespace(elapsed=0.0)
+            return SimpleNamespace(elapsed=0.0, killed_seen=())
 
         async def killed(*_a: Any, **_kw: Any) -> list[tuple[str, int]]:
             return []

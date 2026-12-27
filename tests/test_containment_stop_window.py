@@ -18,6 +18,7 @@ from pathlib import Path
 import httpx
 import pytest
 import respx
+from structlog.testing import capture_logs
 
 from bg_coolify_migrate.api.client import CoolifyClient
 from bg_coolify_migrate.domain.containment import STOP_CLOCK, STOPPED_CLOCK
@@ -113,6 +114,62 @@ class TestTheWindow:
         _src(ctx).events = f"oldest {REQUEST - 10}\n" + _event("worker-db1", REQUEST + 30)
         with pytest.raises(SourceRevived):
             await containment.assert_contained(ctx, checkpoint="the end of COPY")
+
+
+class TestAKillAPollSaw:
+    """Coolify 4.7.13 stops and removes a service's containers in two SSH calls, so a
+    poll can find one at exited(137). The data it held decides, not the timing."""
+
+    def _source(self, ctx: MigrationContext) -> FakeDaemon:
+        source = FakeDaemon(volumes=(VOL,))
+        source.on_sequence(r"^date \+%s$", [{"stdout": str(REQUEST)}, {"stdout": str(PROVEN)}])
+        source.on(r"^docker events", stdout="")  # the log lost the kill
+        source.add("postgres-db1", labels=COOLIFY, volumes=(VOL,))
+        source.add("web-db1", labels=COOLIFY)
+        ctx.source_host = source  # type: ignore[assignment]
+        return source
+
+    def _stop(self, source: FakeDaemon, respx_mock: respx.Router, *, killed: str) -> None:
+        """SIGKILLs ``killed``, still listed because `docker rm -f` has not run yet."""
+
+        def stop(_request: httpx.Request) -> httpx.Response:
+            for name in list(source.containers):
+                if name == killed:
+                    source.containers[name].state = "exited"
+                    source.containers[name].exit_code = 137
+                else:
+                    del source.containers[name]
+            return httpx.Response(200, json={})
+
+        respx_mock.post(f"{BASE}/databases/db1/stop").mock(side_effect=stop)
+
+    async def test_a_container_without_migrated_data_passes(
+        self, ctx: MigrationContext, respx_mock: respx.Router
+    ) -> None:
+        self._stop(self._source(ctx), respx_mock, killed="web-db1")
+        with capture_logs() as logs:
+            await steps.step_quiesce(ctx)
+        reported = [e for e in logs if e["event"] == "quiesce.killed_without_data"]
+        assert [e["containers"] for e in reported] == [["web-db1"]]
+        assert ctx.journal.undo_info(State.QUIESCE.value)[STOPPED_CLOCK] == PROVEN
+
+    async def test_a_data_holder_is_refused_even_when_the_event_log_lost_it(
+        self, ctx: MigrationContext, respx_mock: respx.Router
+    ) -> None:
+        self._stop(self._source(ctx), respx_mock, killed="postgres-db1")
+        with pytest.raises(QuiesceError, match=r"SIGKILLed.*: postgres-db1"):
+            await steps.step_quiesce(ctx)
+        assert STOPPED_CLOCK not in ctx.journal.undo_info(State.QUIESCE.value)
+
+    async def test_a_kill_of_a_container_the_capture_never_saw_is_refused(
+        self, ctx: MigrationContext, respx_mock: respx.Router
+    ) -> None:
+        source = self._source(ctx)
+        self._stop(source, respx_mock, killed="none")
+        source.on(r"^docker events", stdout="late-db1 137")
+        source._routes.reverse()  # the later stub first: the first match answers
+        with pytest.raises(QuiesceError, match=r"SIGKILLed.*: late-db1"):
+            await steps.step_quiesce(ctx)
 
 
 class TestQuiesceJournalsTheProof:

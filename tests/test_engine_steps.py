@@ -2446,6 +2446,13 @@ class TestKilledContainers:
         assert "postgres-db1-1" in str(excinfo.value)
         assert "documenso-server" not in str(excinfo.value)
 
+    def test_a_killed_container_the_capture_never_saw_is_refused(
+        self, ctx: MigrationContext
+    ) -> None:
+        ctx.data_containers["db1"] = ()
+        with pytest.raises(QuiesceError, match="late-db1"):
+            steps._refuse_if_killed_data_holder(ctx, [("late-db1", 137)], unaccounted={"late-db1"})
+
     def test_nothing_captured_means_nothing_is_a_holder(self, ctx: MigrationContext) -> None:
         """An already-stopped resource records no holders, so no kill can be one.
 

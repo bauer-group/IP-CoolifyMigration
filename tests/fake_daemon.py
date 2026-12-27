@@ -34,6 +34,8 @@ class FakeContainer:
     read_only: bool = False
     """Its volumes are mounted ``:ro`` — as every pin's are (``readonly`` in
     ``--mount``) and Coolify's volume backup helper's (``-v <volume>:/volume:ro``)."""
+    exit_code: int = 0
+    """``State.ExitCode``; 137 = SIGKILLed at the stop timeout."""
 
     @property
     def id(self) -> str:
@@ -130,7 +132,11 @@ class FakeDaemon(FakeHost):
             container = self._find(argv[-1])
             if container is None:
                 return self._err(command, f"Error: No such object: {argv[-1]}")
-            state = {"Status": container.state, "ExitCode": 0, "StartedAt": container.started_at}
+            state = {
+                "Status": container.state,
+                "ExitCode": container.exit_code,
+                "StartedAt": container.started_at,
+            }
             return self._ok(command, json.dumps(state))
         if argv[:3] == ["docker", "ps", "-a"]:
             filters = [argv[i + 1] for i, a in enumerate(argv) if a == "--filter"]

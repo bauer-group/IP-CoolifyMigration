@@ -19,10 +19,13 @@ Three verified Coolify behaviours make "call stop and proceed" unsafe:
    ``ServiceApplication``/``ServiceDatabase`` row is therefore never stopped.
 4. **A stop REMOVES the containers** — ``docker stop`` then ``docker rm -f``, in
    StopDatabase, StopApplication and StopService alike. Two consequences run
-   through this module. Polling can never catch a container sitting at
-   ``exited (137)``, because both commands go out in one SSH invocation and the
-   record is gone milliseconds later — so the SIGKILL check reads the daemon's
-   event log instead (:func:`killed_since`). And "no containers" stops being
+   through this module. Polling cannot be relied on to catch a container sitting
+   at ``exited (137)``: up to 4.7.12 both commands go out in one SSH invocation and
+   the record is gone milliseconds later; from 4.7.13 a service's and a database's
+   are two, and it stays a moment (StopService v4.7.13:52-68, StopDatabase
+   :42-64). So the SIGKILL check reads the daemon's event log
+   (:func:`killed_since`), and what a poll did see is handed to the same judgement
+   (:attr:`QuiesceReport.killed_seen`). And "no containers" stops being
    evidence of anything: it is what a quiesced stack looks like, and equally
    what a mistyped label filter looks like.
 
@@ -65,6 +68,9 @@ class QuiesceReport:
 
     containers: tuple[Container, ...]
     elapsed: float
+    #: Names of the containers any poll of :func:`wait_until_stopped` found
+    #: SIGKILLed, including ones removed since.
+    killed_seen: tuple[str, ...] = ()
 
     @property
     def running(self) -> tuple[Container, ...]:
@@ -143,7 +149,7 @@ async def wait_until_stopped(
     timeout: float = DEFAULT_STOP_TIMEOUT,
     poll_interval: float = POLL_INTERVAL,
 ) -> QuiesceReport:
-    """Poll the daemon until every container of the stack is cleanly stopped.
+    """Poll the daemon until every container of the stack is stopped.
 
     Args:
         host: The source server.
@@ -153,38 +159,27 @@ async def wait_until_stopped(
         poll_interval: Seconds between polls.
 
     Returns:
-        The final report, guaranteed quiesced.
+        The final report: nothing runs. ``killed_seen`` names every container a poll
+        found SIGKILLed; the caller MUST judge it together with :func:`killed_since`.
+        A kill is fatal when the container held migrated data, which only the caller
+        knows. Refusing here on any kill made the answer depend on whether a poll fell
+        between Coolify's ``docker stop`` and ``docker rm`` (two SSH calls from 4.7.13).
 
     Raises:
-        QuiesceError: If the timeout elapses with containers still running, or if
-            any container was SIGKILLed. Both are fatal, never warnings.
+        QuiesceError: If the timeout elapses with containers still running.
     """
     started = time.monotonic()
+    killed_seen: set[str] = set()
     report = await snapshot(host, label_filters=label_filters)
 
     while True:
         elapsed = time.monotonic() - started
-        report = QuiesceReport(containers=report.containers, elapsed=elapsed)
-
-        # Opportunistic: this fires only if we happen to poll while a killed
-        # container still exists. Against a Coolify-issued stop we almost never
-        # will — `docker stop` and `docker rm -f` go out in one SSH invocation,
-        # so the exited(137) record lives for milliseconds. The check that can
-        # actually be relied on is killed_since(), which reads the event log
-        # after the fact; the caller runs it once the gate is satisfied. This
-        # stays because it costs nothing and catches a kill from elsewhere.
-        if report.killed:
-            names = ", ".join(sorted(c.name for c in report.killed))
-            raise QuiesceError(
-                f"container(s) were SIGKILLed rather than stopping cleanly: {names}",
-                hint=(
-                    "Exit code 137 means the stop timeout was hit and Docker killed the "
-                    "process. A killed database has not flushed, so its volume is a torn "
-                    "snapshot. Raise the stop grace period on the resource and retry.\n"
-                    "This is fatal by design: mirroring an unflushed data directory "
-                    "byte-exactly just gives you a faithful copy of corruption."
-                ),
-            )
+        killed_seen.update(c.name for c in report.killed)
+        report = QuiesceReport(
+            containers=report.containers,
+            elapsed=elapsed,
+            killed_seen=tuple(sorted(killed_seen)),
+        )
 
         if not report.running:
             # `remaining`, not a stop count: a Coolify stop removes containers,

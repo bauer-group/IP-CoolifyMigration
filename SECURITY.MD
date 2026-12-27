@@ -1,4 +1,4 @@
-<!-- AUTO-GENERATED FILE. DO NOT EDIT. Edit docs/SECURITY.template.MD instead. Generated 2026-11-05. -->
+<!-- AUTO-GENERATED FILE. DO NOT EDIT. Edit docs/SECURITY.template.MD instead. Generated 2026-12-27. -->
 # Security Policy
 
 > **BAUER GROUP** | bauer-group/IP-CoolifyMigration
@@ -59,8 +59,8 @@ These are enforced in code and must never be weakened. The numbers match
 7. **Never start a target whose FQDN still resolves to the source.**
 8. **Never delete the source before verification passes.**
 9. **Never swallow a stop failure**, and never trust a stop endpoint — poll the
-   Docker daemon and require every container, previews included, to have exited
-   without a SIGKILL.
+   Docker daemon and require every container, previews included, to have exited.
+   A SIGKILLed container that held migrated data always refuses.
 10. **Never string-replace a UUID to derive a volume name.** Pair by `mount_path`.
 
 ## Credential handling
@@ -95,4 +95,4 @@ Dependencies are scanned with Trivy on every push, pull request and weekly (the
 
 ---
 
-_Last updated: 2026-11-05_
+_Last updated: 2026-12-27_

@@ -12,6 +12,7 @@ import json
 
 import pytest
 
+from bg_coolify_migrate.discovery import quiesce
 from bg_coolify_migrate.discovery.docker import (
     STATE_GONE,
     Container,
@@ -26,6 +27,7 @@ from bg_coolify_migrate.discovery.docker import (
     volume_exists,
 )
 from bg_coolify_migrate.discovery.quiesce import (
+    QuiesceReport,
     assert_previews_absent,
     assert_still_stopped,
     killed_since,
@@ -296,20 +298,41 @@ class TestWaitUntilStopped:
         report = await wait_until_stopped(fake_host, label_filters=LABELS, timeout=1)  # type: ignore[arg-type]
         assert report.is_quiesced
 
-    async def test_sigkill_is_fatal_not_a_warning(self, fake_host: FakeHost) -> None:
-        # Mirroring an unflushed data directory byte-exactly just gives you a
-        # faithful copy of corruption.
+    async def test_a_sigkill_a_poll_saw_is_reported_for_the_caller_to_judge(
+        self, fake_host: FakeHost
+    ) -> None:
+        """From Coolify 4.7.13 a killed container stays listed between two SSH calls.
+        Whether it is fatal depends on the data it held, which the gate cannot know;
+        step_quiesce judges it (test_containment_stop_window)."""
         fake_host.on(r"docker ps", stdout=_ps_line("db", "exited"))
         fake_host.on(r"docker inspect", stdout=json.dumps({"Status": "exited", "ExitCode": 137}))
-        with pytest.raises(QuiesceError, match="SIGKILLed"):
-            await wait_until_stopped(fake_host, label_filters=LABELS, timeout=1)  # type: ignore[arg-type]
+        report = await wait_until_stopped(fake_host, label_filters=LABELS, timeout=1)  # type: ignore[arg-type]
+        assert report.killed_seen == ("db",)
+        assert not report.is_quiesced
 
-    async def test_sigkill_error_explains_the_consequence(self, fake_host: FakeHost) -> None:
-        fake_host.on(r"docker ps", stdout=_ps_line("db", "exited"))
-        fake_host.on(r"docker inspect", stdout=json.dumps({"Status": "exited", "ExitCode": 137}))
-        with pytest.raises(QuiesceError) as exc:
-            await wait_until_stopped(fake_host, label_filters=LABELS, timeout=1)  # type: ignore[arg-type]
-        assert "has not flushed" in str(exc.value)
+    async def test_a_sigkill_is_remembered_after_the_container_is_gone(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def _c(name: str, state: str, code: int | None) -> Container:
+            return Container(id=name, name=name, state=state, labels={}, exit_code=code)
+
+        polls = [
+            QuiesceReport((_c("web", "exited", 137), _c("db", "running", None)), 0.0),
+            QuiesceReport((), 0.0),
+        ]
+
+        async def snapshot(*_a: object, **_kw: object) -> QuiesceReport:
+            return polls.pop(0)
+
+        monkeypatch.setattr(quiesce, "snapshot", snapshot)
+        report = await wait_until_stopped(
+            FakeHost(),  # type: ignore[arg-type]
+            label_filters=LABELS,
+            timeout=5,
+            poll_interval=0.001,
+        )
+        assert report.containers == ()
+        assert report.killed_seen == ("web",)
 
     async def test_timeout_raises_naming_the_stragglers(self, fake_host: FakeHost) -> None:
         fake_host.on(r"docker ps", stdout=_ps_line("stubborn", "running"))
