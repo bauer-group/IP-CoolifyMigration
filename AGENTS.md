@@ -218,8 +218,9 @@ decision, the decision is in the wrong layer.
 First checked against `coollabsio/coolify@main`; re-checked against the release
 tags v4.1.2 through v4.5.0 (2026-10-26), v4.5.1 against v4.5.0 (2026-10-28),
 v4.6.0 against v4.5.2 (2026-11-05), v4.7.0 through v4.7.2 against v4.6.0
-(2026-11-09), v4.7.3 through v4.7.5 against v4.7.2 (2026-11-10), and v4.7.6
-through v4.7.10 against v4.7.5 (2026-12-07).
+(2026-11-09), v4.7.3 through v4.7.5 against v4.7.2 (2026-11-10), v4.7.6
+through v4.7.10 against v4.7.5 (2026-12-07), and v4.7.11 through v4.7.13 against
+v4.7.10 (2026-12-27).
 Read upstream at a **release tag**, never `main` — see the 2.5.6 tags regression.
 What differs between releases lives in `domain/coolify_versions.py`, not here.
 
@@ -230,6 +231,9 @@ What differs between releases lives in `domain/coolify_versions.py`, not here.
 - **`git_commit_sha` does not pin a deploy.** `check_git_if_build_needed()` runs
   `git ls-remote refs/heads/{branch}` and overwrites it
   (`ApplicationDeploymentJob.php:2329-2349`). The API never sets `rollback:`.
+  On 4.1.x always; from 4.2.0 only while the commit is empty or `HEAD`, the
+  default (`shouldResolveBranchHeadCommit`, v4.2.0:2369,2401-2406): a concrete sha
+  is built. From 4.7.11 a restart keeps the last deployed commit.
 - `build_pack=dockercompose` runs `docker compose build --pull` unconditionally
   (`:761-764`), so even a same-commit rebuild is not byte-identical.
 - `POST /applications/{uuid}/stop` does **not** stop preview containers
@@ -306,7 +310,8 @@ What differs between releases lives in `domain/coolify_versions.py`, not here.
 - **No API reads two kinds of backup schedule.** A SERVICE database's schedules
   are not exposed (the backup routes resolve standalone databases only), so the
   plan warns for every backup-capable service database. Volume-backup schedules
-  (4.3.0+, PUT/run/DELETE on `.../storages/{uuid}/backups`, no GET) get one plan
+  (4.3.0+, PUT/run/DELETE on `.../storages/{uuid}/backups`, no GET of the settings;
+  from 4.7.13 `.../backups/executions` lists past runs only) get one plan
   note naming every resource with a volume, gated on 4.3.0
   (`MigrationPlan.volume_backups_possible`).
 - **Rollback deletes a target's backup ROWS, never its dump FILES.**
@@ -338,6 +343,9 @@ What differs between releases lives in `domain/coolify_versions.py`, not here.
   instance. DELETE dispatches a job on v4.1.2-v4.3.10 (the row holds its domains
   until it runs) and soft-deletes synchronously from v4.3.11. The restore forces
   (`force_domain_override`, in every update array) only over our own targets.
+  From 4.7.11 a non-compose application with self-managed labels is judged by the
+  hosts in its labels (`publicUrls`, domains.php v4.7.13:93-100): the plan's
+  outside-holder warning cannot see such a holder, CREATE's claim refuses it.
 - **`noindex_domains` (4.3.0+) is dropped with the domains it flags.** The save
   hook's `syncNoindexDomains` keeps flags only for current domains
   (Application.php v4.3.0:280), so FINALIZE's release erases them; the update
@@ -417,6 +425,8 @@ shipped inside a green unit suite. `tests/e2e/README.md` has the full table.
   The guard that makes invariant 9 mean anything reads the **daemon event log**
   after the fact (`quiesce.killed_since`), where the exit code outlives the
   container. Do not replace it with a `docker ps` check that looks equivalent.
+  From 4.7.13 this holds for applications only: a service's and a database's stop
+  and `rm -f` are two SSH calls (see the 4.7.13 audit).
 - **`/start` has the stop bug in reverse, and here it is dangerous.** It guards
   on the same stale status column: `if status contains 'running' -> 400 "already
   running"`, dispatching nothing. After QUIESCE removed the container the column
@@ -634,7 +644,8 @@ Everything below starts in v4.7.0 unless it says otherwise.
   Retry-After — a rollback needs the same token.
 - **Coolify edits authorized_keys under its own lock** (AuthorizedKeys::runLocked
   v4.7.0:164-182, `$HOME/.ssh/.coolify-authorized-keys.lock`); `engine/keys.py` takes
-  the same lock around the ephemeral-key append and revoke, ungated.
+  the same lock around the ephemeral-key append and revoke, ungated. A directory up to
+  4.7.10, a file from 4.7.11; ours stays a directory and clears either form when stale.
 - **Coolify pins every server's SSH host key, its own included** (learnHostKey
   v4.7.0:731-783; `ssh_host_key_pinning`). F2 moves the pin, not the key: the F2 plan
   warns (`domain/host_keys.py`). Under enforce the relocated instance cannot reach its
@@ -704,6 +715,83 @@ Nothing to answer:
 - **`GET /servers/{uuid}/validate` answers 405** ("changed to a POST request")
   since at least 4.6.0 (routes/api.php v4.6.0:199-200). Only the e2e rig called
   it, now with POST.
+
+### Learned from the v4.7.10 -> v4.7.13 audit (release tags)
+
+204 commits, about 260 files in the paths this tool reads. v4.7.12 only updates
+dependencies (Laravel 12.77.0; `Str::slug`, TrimStrings and ConvertEmptyStringsToNull
+unchanged). Everything below starts in v4.7.11 unless it says otherwise. The canaries
+stayed green: no request array changed, only rules and behaviour.
+
+- **A git compose app whose compose names `{{team|project|environment|server.X}}`
+  cannot be created any more** (`compose_shared_reference_needs_user`).
+  LoadComposeFile runs in the queue without a user and refuses every reference the
+  application does not hold yet (Application v4.7.13:3466, EnvironmentVariable
+  :817-853, :906-951); a new target holds none, so its compose stays empty, whatever
+  the token may do. The source keeps deploying. Refused at plan
+  (`fidelity.git_compose_shared_reference_refusals`); the branch HEAD can hold one the
+  plan does not see, so both compose-load hints name it. A deploy checks the same
+  (ApplicationDeploymentJob v4.7.13:2316-2326). Services pass: their create and PATCH
+  run as the token's user. Never seed `docker_compose_raw` on the create to get
+  around it: the compose-loaded gate would prove nothing.
+- **A restart redeploys the last deployed commit, not the branch HEAD**
+  (`Application::restartCommit` v4.7.13:2014-2030, applications.php :31-33;
+  `restart_keeps_commit`). Good for a rollback — unless that commit was force-pushed
+  away: a fresh clone lacks it and every retry fails. A failed restart leaves a notice
+  (`deployments.restart_failed_notice`): Deploy in the UI, then `unpin`.
+- **The team-wide image name check compares repositories** (`acme/shop` =
+  `docker.io/acme/shop`, `registryRepository` v4.7.13:1408-1424);
+  `fidelity._registry_repository` mirrors it.
+- **New 422s on create, each refused at plan and never repaired**: a persistent
+  storage's mount path (`volumeMountPathRules`), an exposed port outside 1-65535
+  (`exposedPortsRules`), a database image with tag AND digest, uppercase or a variable
+  (`DockerImageFormat`). The CPU limit rules are the UI's old ones.
+- **A commented `requirepass` in a custom Redis/KeyDB config no longer drops
+  Coolify's password** (`configurationSetsRequirePass`): a warning.
+- **The authorized_keys lock is a file** created with noclobber, its stale form cleared
+  under a second lock, `<lock>.break` (AuthorizedKeys v4.7.13:165-197). `engine/keys.py`
+  cleared only a stale directory, so a crashed Coolify edit failed COPY after the stop.
+- **From 4.7.13 the compose load clones with `--filter=blob:none` on the target host**
+  (Application v4.7.13:3283-3292). `ls-remote` works on a git that rejects the option,
+  so PREFLIGHT asks `git clone -h` (`compose_load_partial_clone`).
+- **From 4.7.13 a service's and a database's `docker stop` and `docker rm -f` are two
+  SSH calls**, status updates in between (StopService :52-68, StopDatabase :42-64,
+  421fe66d4); StopApplication still sends one per container. A SIGKILLed container is
+  therefore listed as `exited (137)` for a moment. The gate used to refuse on ANY it
+  saw while the event-log check refuses only holders of migrated data, so poll timing
+  decided whether a stack with a stateless part that ignores SIGTERM was refused after
+  its stop. Now a poll only records it (`QuiesceReport.killed_seen`) and
+  `_refuse_if_killed_data_holder` judges both sources by one rule. A failed stop now
+  leaves status and containers alone (no `rm -f`), and the gate names what still runs.
+- **From 4.7.13 a delete whose stop fails skips the remote cleanup** — volumes,
+  directory, networks — while the row still goes (DeleteResourceJob v4.7.13:73-131);
+  only a team notification says so.
+- **From 4.7.13 a deploy refuses to push an image** when a member who can change the
+  application cannot change another resource running it (ApplicationDeploymentJob
+  :1784). It can fail a dockerfile source's rollback restart; no API shows member
+  grants, so the plan cannot say. The target never carries the name.
+- **`/data/coolify` becomes mode 700** on servers Coolify reaches as root
+  (`closeDataDirectoryCommands`, shared.php v4.7.13:99-107): not recursive, no chown,
+  nothing on a non-root server. We log in as the same user.
+- **Changing a locked variable clears the parsed `docker_compose`** until the next
+  parse (EnvironmentVariable v4.7.13:202-225): the hidden-port check then says
+  "unchecked", never clean.
+- **Re-check at every new tag: hand-placed files.** `getFilesystemVolumesFromServer`
+  (services.php v4.7.11-v4.7.13:354) means to load a file's content into a row that has
+  none, but calls a closure that no longer exists, inside a silent `rescue`. Once
+  upstream repairs it, `binds._content_file` skips such a file as Coolify's own and
+  CREATE refuses (`binds.content_problem`).
+- **`POST /applications/dockerfile` honours `ports_exposes`** (v4.7.13:2580-2582). Up to
+  4.7.10 it read the port from the still encoded Dockerfile and stored 80; a target
+  made there may route to port 80. Read at the tags, not reproduced, not repaired.
+
+Unchanged, re-read at v4.7.13: routes/api.php but for three GET routes, the request
+arrays, the `/start` guards and `/restart`'s lack of one, the skip message and the 429,
+the "already stopped" 400s, `defaultLabels`, label merge order, volume names and POST
+/storages naming, the PG18 mount rule, the `.env` and database compose Coolify writes
+and their escaping, CleanupDocker's prunes, the scheduler's and DatabaseBackupJob's
+`running` skips, the volume-backup container, the 409 body, the managed-DNS release and
+hand-over, host-key pinning, the F2 inputs. `VALIDATED_MAX` = 4.7.13.
 
 ### Learned from the v4.7.5 -> v4.7.10 audit (release tags; e2e on a live 4.7.10)
 
@@ -821,7 +909,8 @@ route and the hidden password.
   the deploy fails after the stop; a custom-host clone without one warns, because
   a password alone is allowed and invisible. Do NOT read the password off
   `/resources` or `/projects/{uuid}/{env}`, though both return it in clear to a token
-  that can read sensitive data (seen on a live 4.6.0): `exposeSensitiveFields` makes
+  that can read sensitive data (seen on a live 4.6.0; up to 4.7.10, from 4.7.11 it is
+  write-only, api.php v4.7.13:213-218): `exposeSensitiveFields` makes
   every hidden attribute visible there, on purpose (api.php :173-177), against the
   field's own "never returned". Such a token reads every env value anyway, so this
   is no hole, and no contract to build on either. `environment_resources` reads that second route,
@@ -1400,7 +1489,8 @@ carry the rest of the evidence.
   one whose server it cannot read. Both derived on every read: a saved plan.json
   is judged too.
 - **Every compose bind is a file-storage row** for each local source but
-  `/var/run/docker.sock` and `/tmp`, keyed on `(mount_path, resource)`
+  `/var/run/docker.sock` and `/tmp`, keyed on `(mount_path, resource)`, from 4.7.11
+  on `(fs_path, mount_path, resource)`
   (parsers.php v4.1.2:774-812/2161-2193 .. v4.7.2:1613-1657/3062-3098). `./x`
   resolves under the resource's directory (resolveComposeBindSource, shared.php
   v4.7.2:2124-2132), under `applications/{uuid}` for a service on compose

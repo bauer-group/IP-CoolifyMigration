@@ -155,8 +155,19 @@ from bg_coolify_migrate.domain.versions import Version
 #: public IPs. Stop/start/restart guards, labels, volume names, CleanupDocker, the
 #: scheduler and backup skips, the name rules and the DNS release path are
 #: unchanged. Canaries green against v4.7.10.
+#:
+#: 2026-12-27: v4.7.11 through v4.7.13 read against v4.7.10 (204 commits, about 260
+#: files in the paths this tool reads, nearly all in v4.7.11; v4.7.12 only updates
+#: dependencies). Answered in code: a git compose with a shared-variable reference
+#: never loads on a new target, image names compare by repository, a restart keeps
+#: its commit, volume paths, exposed ports and database images are validated, a
+#: commented requirepass no longer drops the password, the compose load needs a
+#: git with --filter (4.7.13), Coolify's authorized_keys lock is a file. The
+#: request arrays, stop guards, labels, volume names, the files Coolify writes on
+#: the server, CleanupDocker, the scheduler and backup skips, the 409 body and the
+#: DNS release path are unchanged. Canaries green against v4.7.13.
 VALIDATED_MIN: Version = (4, 1, 2)
-VALIDATED_MAX: Version = (4, 7, 10)
+VALIDATED_MAX: Version = (4, 7, 13)
 
 
 def format_version(version: Version) -> str:
