@@ -239,6 +239,29 @@ def restart_blocked_notice(name: str, deployment_uuid: str, *, migration_id: str
     )
 
 
+def restart_failed_notice(
+    name: str, *, migration_id: str, version: Version | None
+) -> str | None:
+    """Why another rollback can fail the same way, where a restart keeps its commit.
+
+    From 4.7.11 a restart checks out the last deployed commit
+    (``restart_keeps_commit``); a commit force-pushed away is in no fresh clone, so
+    every retry fails, while up to 4.7.10 it built the branch HEAD. A git compose
+    app's deploy also refuses a new shared-variable reference there
+    (ApplicationDeploymentJob v4.7.13:2316-2326) until a user loads the compose.
+    Deploy in the UI answers both, so the way on is `unpin`, not a second rollback.
+    """
+    if not supports("restart_keeps_commit", version, if_unknown=False):
+        return None
+    return (
+        f"{name} is still DOWN. Read its deployment log in Coolify: from 4.7.11 a restart "
+        "redeploys the last deployed commit, so if that commit cannot be checked out (the "
+        "branch was force-pushed), or the log asks for a user to load the Docker Compose "
+        "file, another rollback fails the same way. Then load the compose if asked, use "
+        f"Deploy (not Restart) in Coolify and, once it runs, coolify-migrate unpin {migration_id}."
+    )
+
+
 def image_scan_gate_warnings(*, version: Version | None) -> list[str]:
     """Warn every application source that Coolify's image-scan gate can stop it moving.
 
@@ -254,21 +277,27 @@ def image_scan_gate_warnings(*, version: Version | None) -> list[str]:
     Strict: a dockerimage, dockerfile or dockercompose restart runs a full deploy
     (ApplicationDeploymentJob v4.7.0:320-323), a dockerimage app re-pulls its tag
     before the gate (DeploymentImageScan v4.7.0:150-156) and a git build moves to
-    the branch HEAD (``check_git_if_build_needed``). A changed image's new
+    the branch HEAD (``check_git_if_build_needed``) — from 4.7.11 it rebuilds the
+    last deployed commit instead (``restart_keeps_commit``). A changed image's new
     exploit-signal findings block under On as well (SecurityGate v4.7.0:85-92).
     The most specific level that sets a mode wins (ImageScanPolicyResolver
     v4.7.0:175-195), so Off on the team alone does nothing under a server's On.
     """
     if not supports("deploy_image_scan_gate", version):
         return []
+    git_build = (
+        "a git build can get newer base images"
+        if supports("restart_keeps_commit", version, if_unknown=False)
+        else "a git build moves to the branch HEAD"
+    )
     return [
         "Coolify 4.7+ runs every application deploy through its image-scan gate, and "
         "no API shows whether 'Block deploys' is on. The target is a FIRST deploy with "
         "no running image to compare with: under On, every finding attackers use or "
         "are likely to use blocks START even though the source runs the same image. "
         "The rollback's restart of the stopped source is a deploy too: under On it is "
-        "blocked when its image changed (a Docker image app re-pulls its tag, a git "
-        "build moves to the branch HEAD) and brings such a finding; under Strict, or "
+        f"blocked when its image changed (a Docker image app re-pulls its tag, {git_build}) "
+        "and brings such a finding; under Strict, or "
         "'If the scan cannot run: Block' (a server with scanning off counts), it can "
         "be blocked either way. If the gate is on anywhere (team, server or this app), "
         "set it to Off for the run at the most specific level that sets it, or add "

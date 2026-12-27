@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import contextlib
 import hashlib
 import re
 import shlex
@@ -70,6 +71,34 @@ _HEALTH_CHECK_COMMAND = re.compile(r"[a-zA-Z0-9 \-_./:=@,+]{1,1000}")
 #: none of them a control character (api.php v4.7.10:329).
 _RESPONSE_TEXT_MAX = 255
 _CONTROL_CHARACTER = re.compile(r"[\x00-\x1f\x7f]")
+_DIGITS = re.compile(r"[0-9]+")
+
+#: A shared-variable reference Coolify resolves in a compose
+#: (SHARED_VARIABLE_REFERENCE_PATTERN and SHARED_VARIABLE_TYPES, constants.php
+#: v4.7.13:166-172). PCRE without /u, hence ASCII.
+_SHARED_REFERENCE = re.compile(
+    r"\{\{\s*(team|project|environment|server)\.([^{}\s]+)\s*\}\}", re.ASCII
+)
+
+#: ValidationPatterns::volumeMountPathRules (v4.7.13:907-910, pattern :37).
+_VOLUME_MOUNT_PATH = re.compile(r"/[a-zA-Z0-9._\-/~@+]*")
+_VOLUME_MOUNT_PATH_MAX = 255
+
+#: ValidationPatterns v4.7.13:154 (DOCKER_IMAGE_NAME_PATTERN), its literal tag
+#: pattern, and what App\Rules\DockerImageFormat splits off (v4.7.13:31-53).
+_DOCKER_IMAGE_NAME = re.compile(
+    r"(?:(?:(?:[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?|\[[0-9a-f:.]+\])(?::[0-9]+)?/)?"
+    r"[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*)"
+    r"(?:@sha256)?"
+)
+_DOCKER_IMAGE_TAG = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
+_DOCKER_IMAGE_DIGEST = re.compile(r"(.+)@sha256:[a-f0-9]{64}", re.IGNORECASE)
+_DOCKER_IMAGE_BAD_DIGEST = re.compile(r":sha256?:", re.IGNORECASE)
+_DOCKER_IMAGE_MAX = 255
+
+#: A `requirepass` directive (configurationSetsRequirePass, Traits/
+#: ExecutesDatabaseStartCommands.php v4.7.13:56-58).
+_REQUIREPASS_DIRECTIVE = re.compile(r"^[ \t]*requirepass[ \t]+\S", re.MULTILINE)
 
 #: app/Support/RemoteSecretReferences.php::PATTERN (v4.4.0+).
 _VAULT_REFERENCE = locked_envs.VAULT_REFERENCE
@@ -378,6 +407,33 @@ def unshareable_image_name(source: dict[str, Any], *, version: Version | None) -
     return _pushed_image_name(source) if supports("registry_image_name_unique", version) else None
 
 
+#: Hosts that are Docker Hub (Application::registryRepository v4.7.13:1415).
+_DOCKER_HUB_HOSTS = ("index.docker.io", "registry-1.docker.io", "registry.hub.docker.com")
+
+
+def _registry_repository(image_name: str) -> str:
+    """The repository an image name resolves to: Application::registryRepository
+    (v4.7.13:1408-1424, new in v4.7.11), line for line."""
+    name = image_name.strip().lower()
+    first, slash, rest = name.partition("/")
+    has_registry = bool(slash) and ("." in first or ":" in first or first == "localhost")
+    registry, path = (first, rest) if has_registry else ("docker.io", name)
+    if registry in _DOCKER_HUB_HOSTS:
+        registry = "docker.io"
+    if registry == "docker.io" and "/" not in path:
+        path = f"library/{path}"
+    return f"{registry}/{path}"
+
+
+def _is_same_image(name: str, other: str | None, *, version: Version | None) -> bool:
+    """Whether Coolify counts two image names as one (by repository from 4.7.11)."""
+    if other is None:
+        return False
+    if supports("registry_image_name_normalised", version):
+        return _registry_repository(name) == _registry_repository(other)
+    return name == other
+
+
 def shared_image_refusals(
     source: dict[str, Any], team_applications: list[Any], *, version: Version | None
 ) -> list[str]:
@@ -404,7 +460,7 @@ def shared_image_refusals(
         for app in team_applications
         if isinstance(app, dict)
         and app.get("uuid") != source.get("uuid")
-        and _pushed_image_name(app) == name
+        and _is_same_image(name, _pushed_image_name(app), version=version)
     )
     if not others:
         return []
@@ -412,8 +468,9 @@ def shared_image_refusals(
         f"this application builds the image {name!r}, and so does {', '.join(others)}. "
         "Coolify >= 4.6 fails every deploy of such an application, and its restart too "
         "(up to 4.6 for every build pack, from 4.7 for a dockerfile one, whose restart "
-        "is a full deploy), so a rollback could not bring the source back. Give each "
-        "application its own image name first."
+        "is a full deploy), so a rollback could not bring the source back. From 4.7.11 "
+        "names of one repository count as the same (acme/shop and docker.io/acme/shop). "
+        "Give each application its own image name first."
     ]
 
 
@@ -491,6 +548,9 @@ def application_refusals(source: dict[str, Any], *, version: Version | None) -> 
     if supports("health_check_validated", version):
         out.extend(_health_check_value_refusals(source))
 
+    if supports("exposed_ports_range_checked", version):
+        out.extend(_exposed_port_refusals(source))
+
     if supports("port_overrides_hidden", version):
         hidden = hidden_port_overrides(source)
         if hidden:
@@ -512,6 +572,24 @@ def application_refusals(source: dict[str, Any], *, version: Version | None) -> 
         out.extend(_compose_port_refusals(source, version=version))
 
     return out
+
+
+def _exposed_port_refusals(source: dict[str, Any]) -> list[str]:
+    """Exposed ports a 4.7.11+ create refuses (exposedPortsRules v4.7.13:874-885).
+
+    Only the range is new; the digits-and-commas form was always required, so
+    anything else is left to Coolify's own answer.
+    """
+    ports = [p for p in str(source.get("ports_exposes") or "").split(",") if _DIGITS.fullmatch(p)]
+    bad = [p for p in ports if len(p.lstrip("0")) > 5 or not 1 <= int(p) <= 65535]
+    if not bad:
+        return []
+    return [
+        f"ports_exposes names {', '.join(p[:20] for p in bad)}; Coolify >= 4.7.11 accepts "
+        "only ports from 1 to 65535 on create, so the target would be rejected outright. "
+        "Set the port the application listens on (any valid one if it listens on none) on "
+        "the source, then migrate."
+    ]
 
 
 def _health_check_value_refusals(source: dict[str, Any]) -> list[str]:
@@ -1713,7 +1791,8 @@ _COMPOSE_PORTS_UNCHECKED_WARNING = (
     "port in a hidden column no API read returns: the target would route the domain to "
     "the service's first exposed port, and releasing the source's custom domains at "
     "finalize would erase the port on the source beyond what a rollback restores. Check "
-    "the domains' ports in Coolify before migrating."
+    "the domains' ports in Coolify before migrating. From 4.7.11 changing a locked "
+    "variable clears the parsed compose: redeploy the source, then plan again."
 )
 
 
@@ -2564,7 +2643,62 @@ def database_warnings(
         out.append(lost)
     if identity := database_tls_identity_warning(source, engine=engine):
         out.append(identity)
+    if supports("requirepass_directive_only", version):
+        out.extend(_commented_requirepass_warnings(source))
     return out
+
+
+def _commented_requirepass_warnings(source: dict[str, Any]) -> list[str]:
+    """A custom Redis/KeyDB config that mentions ``requirepass`` but does not set it.
+
+    Up to 4.7.10 the word alone made Coolify leave its own --requirepass out, so
+    such a server runs without a password until its next start on 4.7.11+. The
+    config itself is never quoted.
+    """
+    configs = (source.get("redis_conf"), source.get("keydb_conf"))
+    if not any(
+        isinstance(conf, str) and "requirepass" in conf and not _REQUIREPASS_DIRECTIVE.search(conf)
+        for conf in configs
+    ):
+        return []
+    return [
+        "the custom configuration mentions requirepass without setting it (a comment). Up "
+        "to Coolify 4.7.10 such a server ran WITHOUT a password; from 4.7.11 every start "
+        "enforces the stored one, so clients that connect without a password will fail on "
+        "the target — and on the source at its own next start. Give the clients the "
+        "password first."
+    ]
+
+
+def database_image_refusals(image: str | None, *, version: Version | None) -> list[str]:
+    """An image reference a 4.7.11+ database create refuses (DockerImageFormat).
+
+    Older releases took any string, so a stored one can fail — most likely a tag
+    AND a digest together. Never rewritten: a different reference can be a
+    different server version on the copied data.
+    """
+    if not image or not supports("database_image_validated", version):
+        return []
+    name, tag = image, ""
+    if digest := _DOCKER_IMAGE_DIGEST.fullmatch(image):
+        name = digest[1]
+    else:
+        colon = image.find(":", image.rfind("/") + 1)
+        if colon != -1:
+            name, tag = image[:colon], image[colon + 1 :]
+    if (
+        len(image) <= _DOCKER_IMAGE_MAX
+        and not _DOCKER_IMAGE_BAD_DIGEST.search(image)
+        and _DOCKER_IMAGE_NAME.fullmatch(name)
+        and (not tag.strip() or _DOCKER_IMAGE_TAG.fullmatch(tag))
+    ):
+        return []
+    return [
+        f"the image {image[:120]!r} is not a reference Coolify >= 4.7.11 accepts on create: "
+        "it takes name:tag or name@sha256:digest, not both, in lowercase and without "
+        "variables. The target would be rejected outright. Set the same image in one of "
+        "those forms on the source and restart it, then plan again."
+    ]
 
 
 def unsupported_engine_refusal(source: dict[str, Any]) -> str:
@@ -2816,6 +2950,50 @@ def database_tls_config_refusals(
 # ── compose ──────────────────────────────────────────────────────────────────
 
 
+def git_compose_shared_reference_refusals(
+    raw: str | None, *, version: Version | None
+) -> list[str]:
+    """Shared-variable references a git compose app's target can never load (4.7.11+).
+
+    LoadComposeFile fills the target's compose from the queue, where nobody is
+    logged in, and Coolify then refuses every reference the application does not
+    hold yet; a new target holds none (``compose_shared_reference_needs_user``).
+    The source keeps deploying, so nothing there shows it. Only for git compose
+    applications: a service's compose is written by the token's own user.
+
+    Searched like EnvironmentVariable::composeReferenceText (v4.7.13:919-951): the
+    raw text, then every decoded key and value, so an escape cannot hide one.
+    """
+    if not raw or not supports("compose_shared_reference_needs_user", version):
+        return []
+    texts = [raw]
+    with contextlib.suppress(compose_mod.ComposeError):  # then the raw text alone, as upstream
+        texts.extend(_strings_in(compose_mod.parse(raw)))
+    names = sorted({f"{m[1]}.{m[2]}" for text in texts for m in _SHARED_REFERENCE.finditer(text)})
+    if not names:
+        return []
+    return [
+        f"the compose file refers to shared variable(s) {', '.join(names)} directly. Coolify "
+        ">= 4.7.11 loads such a reference only for a logged-in user, and a target created "
+        "through the API gets its compose from a background job, so it would never load. "
+        "Move each reference into an environment variable of the application (for example "
+        "API_URL={{team.API_URL}}), use ${API_URL} in the compose file, push and redeploy "
+        "the source, then plan again."
+    ]
+
+
+def _strings_in(node: object, _seen: set[int] | None = None) -> list[str]:
+    """Every string key and value of a decoded YAML document, each alias once."""
+    seen = set() if _seen is None else _seen
+    if isinstance(node, str):
+        return [node]
+    if not isinstance(node, dict | list) or id(node) in seen:
+        return []
+    seen.add(id(node))
+    children = [*node.keys(), *node.values()] if isinstance(node, dict) else node
+    return [text for child in children for text in _strings_in(child, seen)]
+
+
 def compose_refusals(raw: str | None, *, version: Version | None) -> list[str]:
     """Compose shapes a 4.4+/4.5+ target cannot reproduce or will not accept."""
     if not raw:
@@ -2910,16 +3088,28 @@ def storage_refusals(storages: dict[str, Any] | None, *, version: Version | None
     Only for resources whose storages are POSTed (plain applications) — compose
     and database volumes are materialised by Coolify itself. Refuses exactly
     where the registry's ``host_path`` row is closed (v4.3.22 on, and an
-    unknown release): the field CREATE would have to drop.
+    unknown release): the field CREATE would have to drop. From 4.7.11 also a
+    mount path the create's new rule rejects (``volume_mount_path_validated``).
     """
-    if not storages or carries("storages", "host_path", version):
+    if not storages:
         return []
+    refuses_host_path = not carries("storages", "host_path", version)
+    checks_mount_path = supports("volume_mount_path_validated", version)
     out: list[str] = []
     for entry in storages.get("persistent_storages") or []:
         if not isinstance(entry, dict):
             continue
+        mount_path = entry.get("mount_path")
+        if checks_mount_path and isinstance(mount_path, str) and not _is_volume_path(mount_path):
+            out.append(
+                f"persistent storage {entry.get('name')!r} is mounted at {mount_path[:120]!r}. "
+                "Coolify >= 4.7.11 creates a volume only at an absolute path of letters, "
+                "digits and . _ - / ~ @ +, without '..' and at most "
+                f"{_VOLUME_MOUNT_PATH_MAX} characters, so the target would be rejected "
+                "outright. Mount it at a plain path on the source, then migrate."
+            )
         host_path = entry.get("host_path")
-        if isinstance(host_path, str) and host_path.strip():
+        if refuses_host_path and isinstance(host_path, str) and host_path.strip():
             out.append(
                 f"persistent storage {entry.get('name')!r} at {entry.get('mount_path')!r} "
                 f"binds host path {host_path!r}. Coolify >= 4.3.22 can no longer create a "
@@ -2928,6 +3118,16 @@ def storage_refusals(storages: dict[str, Any] | None, *, version: Version | None
                 "directory file mount on the source, or create it on the target by hand."
             )
     return out
+
+
+def _is_volume_path(path: str) -> bool:
+    """volumeMountPathRules, on the value as TrimStrings hands it over."""
+    path = path.strip()
+    return (
+        len(path) <= _VOLUME_MOUNT_PATH_MAX
+        and _VOLUME_MOUNT_PATH.fullmatch(path) is not None
+        and ".." not in path.split("/")
+    )
 
 
 # ── environment variables ────────────────────────────────────────────────────

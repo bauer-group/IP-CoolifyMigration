@@ -49,8 +49,9 @@ KEY_COMMENT_PREFIX = "bg-coolify-migrate"
 #: not usable here: rsync's server-side argv varies per invocation.
 KEY_OPTIONS = "restrict"
 
-#: Coolify's lock on the SSH user's authorized_keys: a directory, because mkdir is
-#: atomic and needs no flock (AuthorizedKeys::runLocked v4.7.0:160-182). Unquoted
+#: Coolify's lock on the SSH user's authorized_keys: a directory up to 4.7.10
+#: (AuthorizedKeys::runLocked v4.7.0:160-182), a FILE created with noclobber from
+#: 4.7.11 (v4.7.13:165-197). One path, so either form keeps the other out. Unquoted
 #: ``$HOME`` on purpose: the remote shell expands it, as it does for Coolify.
 AUTHORIZED_KEYS_LOCK = "$HOME/.ssh/.coolify-authorized-keys.lock"
 
@@ -67,17 +68,25 @@ LOCK_BUSY_EXIT = 75
 def _locked(command: str) -> str:
     """``command`` run under Coolify's authorized_keys lock, released however it exits.
 
-    A transcription of AuthorizedKeys::runLocked (v4.7.0:164-182), kept POSIX so
-    it runs in whatever shell the login gives us: create ``~/.ssh`` if it is
-    missing; remove a lock older than 10 minutes, which an edit that crashed left
-    behind (edits take seconds); take the lock with ``mkdir`` in up to 30
-    one-second attempts; release it with an EXIT trap, which a HUP/INT/TERM reaches
-    through ``exit 1``. The trap does not change the edit's own exit status.
+    A transcription of AuthorizedKeys::runLocked (v4.7.0:164-182, the stale part
+    from v4.7.13:172-181), kept POSIX so it runs in whatever shell the login gives
+    us: create ``~/.ssh`` if it is missing; remove a lock older than 10 minutes, file
+    or directory, which an edit that crashed left behind (edits take seconds) — only
+    while holding Coolify's second lock, or a fresh lock taken in between would go
+    with it; take the lock with ``mkdir`` in up to 30 one-second attempts; release it
+    with an EXIT trap, which a HUP/INT/TERM reaches through ``exit 1``. The trap does
+    not change the edit's own exit status.
+
+    Ours stays a directory: Coolify 4.7.0-4.7.10 clears only a stale directory, so
+    a file we crashed on would block its key edits for good.
     """
     return (
         'if [ ! -d "$HOME/.ssh" ]; then mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"; fi; '
         f'lock="{AUTHORIZED_KEYS_LOCK}"; attempt=0; '
-        'find "$lock" -maxdepth 0 -type d -mmin +10 -exec rmdir {} \\; 2>/dev/null || true; '
+        'stale() { [ -n "$(find "$1" -maxdepth 0 -mmin +10 2>/dev/null)" ]; }; '
+        'if stale "$lock.break"; then rm -f "$lock.break"; fi; '
+        'if stale "$lock" && (set -C; : > "$lock.break") 2>/dev/null; then '
+        'if stale "$lock"; then rm -rf "$lock"; fi; rm -f "$lock.break"; fi; '
         'until mkdir "$lock" 2>/dev/null; do '
         "attempt=$((attempt + 1)); "
         f'if [ "$attempt" -ge {LOCK_ATTEMPTS} ]; then '
@@ -95,7 +104,7 @@ def _lock_busy_hint(host: str) -> str:
         f"{LOCK_ATTEMPTS}s. Coolify (4.7+) takes it to rotate a server key, which "
         "takes seconds; try again shortly. A lock older than 10 minutes is removed "
         "as stale by Coolify and by this tool, so if nothing is editing the file, "
-        "removing that directory by hand is safe."
+        "removing it by hand (a file from Coolify 4.7.11, a directory before) is safe."
     )
 
 

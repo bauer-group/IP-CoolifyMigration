@@ -863,7 +863,10 @@ def _to_error(method: str, path: str, response: httpx.Response) -> CoolifyApiErr
             hint = (
                 "Your IP is not on the instance's API allowlist. Add it in Coolify "
                 "under Settings > API > Allowed IPs (or set 0.0.0.0 to allow all).\n"
-                "Your token is fine — no token change can get past this check."
+                "Your token is fine — no token change can get past this check.\n"
+                "If your IP is already listed and Coolify (4.7.11+) sits behind a reverse "
+                "proxy on another host, Coolify sees the proxy's address instead of yours: "
+                "allow that one."
             )
         elif "limited to selected projects" in message:
             # ApiAbility v4.6.0:27: a token scoped to projects, environments or

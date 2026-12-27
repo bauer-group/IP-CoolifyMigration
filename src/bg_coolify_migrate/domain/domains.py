@@ -243,7 +243,10 @@ def held_hosts(resource: Mapping[str, Any]) -> set[str]:
 
     ``fqdn`` and ``docker_compose_domains`` of an application, the ``url`` /
     ``fqdn`` of each of a service's applications (ManagedDnsRecordCleanup
-    ::hostnamesOf v4.5.0:378-398 reads exactly these columns).
+    ::hostnamesOf v4.5.0:378-398 reads exactly these columns). From 4.7.11 Coolify's
+    409 check judges a non-compose application with self-managed labels by the hosts
+    in those labels instead (Application::publicUrls, domains.php v4.7.13:93-100);
+    such an outside holder is not seen here and CREATE's claim refuses it.
     """
     hosts: set[str] = set()
     values = [str(resource.get("fqdn") or ""), *compose_domains(resource.get("docker_compose_domains")).values()]

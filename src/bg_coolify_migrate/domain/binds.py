@@ -15,7 +15,8 @@ arbitrary ``rm -rf``. Each of these questions therefore has an explicit answer:
   one for each local source (``./``, ``/``, ``~``, ``..``) except
   ``/var/run/docker.sock`` and ``/tmp`` (parsers.php applications/services
   v4.1.2:774-812/2161-2193, v4.5.0:1565-1603/2990-3022, v4.7.2:1613-1657/
-  3062-3098), keyed on ``(mount_path, resource)``. A relative source resolves
+  3062-3098), keyed on ``(mount_path, resource)`` — from 4.7.11 on ``(fs_path,
+  mount_path, resource)`` (v4.7.13:1913-1919). A relative source resolves
   under the resource's own directory, ``/data/coolify/{applications|services}/
   {uuid}`` (``resolveComposeBindSource``, shared.php v4.7.2:2124-2132), so the
   TARGET's row for the same mount path names the target's directory. A plain

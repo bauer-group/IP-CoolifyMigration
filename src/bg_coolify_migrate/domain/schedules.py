@@ -438,7 +438,8 @@ def may_hold_volume_backups(version: Version | None) -> bool:
     """Whether this instance can hold volume-backup schedules nobody can read.
 
     The ``volume_backups`` feature (4.3.0+): such a schedule has PUT, run and
-    DELETE routes, but no GET on any release, so no plan can see it.
+    DELETE routes, but no GET of its settings on any release, so no plan can carry
+    it. From 4.7.13 only its past runs can be read (``.../backups/executions``).
     """
     return supports("volume_backups", version)
 
@@ -455,8 +456,8 @@ def volume_backup_notes(resources: Iterable[str], *, deletes_source: bool) -> li
         return []
     out = [
         f"volume(s) of {names} can have their own backup schedules (Coolify 4.3+, a "
-        "volume's Backups setting). No Coolify API reads them, so they are neither seen "
-        "nor carried. Check each volume's Backups on the source and set them up again "
+        "volume's Backups setting). No Coolify API returns their settings, so they are "
+        "neither seen nor carried. Check each volume's Backups on the source and set them up again "
         "on the target."
     ]
     if deletes_source:

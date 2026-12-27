@@ -43,6 +43,7 @@ from bg_coolify_migrate.domain.containment import (
     STOPPED_CLOCK,
     TARGET_HINT,
 )
+from bg_coolify_migrate.domain.coolify_versions import supports
 from bg_coolify_migrate.domain.deployments import (
     Progress,
     deployment_uuid_of,
@@ -333,6 +334,7 @@ async def step_preflight(ctx: MigrationContext) -> dict[str, Any]:
     await _assert_containers_are_discoverable(ctx)
 
     await _assert_target_can_read_git(ctx)
+    await _assert_target_git_can_filter(ctx)
 
     # Can the source actually REACH the endpoint rsync will dial? step_copy
     # resolves the same tuple, but it runs after quiesce — so a dead endpoint used
@@ -887,6 +889,15 @@ _STRICT_GIT_HOST_KEY_CAUSE = (
     "to 7.6 or newer, or switch the application to HTTPS or a GitHub App.\n"
 )
 
+#: The other cause a git or egress check on the target cannot show
+#: (coolify_versions ``compose_shared_reference_needs_user``).
+_SHARED_REFERENCE_CAUSE = (
+    "Coolify 4.7.11 and newer also refuses to load a compose file that refers to a "
+    "shared variable directly ({{team.X}}, {{project.X}}, {{environment.X}} or "
+    "{{server.X}}); the branch can hold one the source has not deployed yet. Put it in "
+    "an environment variable of the application and use ${X} in the compose file.\n"
+)
+
 
 async def _assert_compose_target_ready(
     ctx: MigrationContext, resource: ResourcePlan, *, target_uuid: str
@@ -931,6 +942,7 @@ async def _assert_compose_target_ready(
                     "the git host reproduces this exactly.\n"
                     f"Try on {ctx.plan.target_server.name}: git ls-remote <repo url>. "
                     "Coolify's failed-jobs list has the original error.\n"
+                    + _SHARED_REFERENCE_CAUSE
                     + _STRICT_GIT_HOST_KEY_CAUSE
                     + "The source was never stopped and keeps serving; the created "
                     "target will be deleted."
@@ -1002,6 +1014,44 @@ async def _assert_compose_target_ready(
                 "The source was never stopped; the created target will be deleted."
             ),
         )
+
+
+async def _assert_target_git_can_filter(ctx: MigrationContext) -> None:
+    """Refuse a target whose own git cannot do the partial clone Coolify 4.7.13+ runs.
+
+    LoadComposeFile clones with ``--filter=blob:none`` on the server's shell
+    (``compose_load_partial_clone``). A git without partial clone rejects the
+    option, while ``git ls-remote`` works on it and deploys clone in Coolify's
+    helper image. Asked of git itself instead of comparing versions; needs no
+    credentials, so private repositories are covered too. An answer that is not
+    git's usage text decides nothing.
+    """
+    if not supports("compose_load_partial_clone", ctx.coolify_version, if_unknown=False):
+        return
+    names = [
+        r.snapshot.name
+        for r in ctx.plan.resources
+        if r.snapshot.kind is ResourceKind.APP_GIT_COMPOSE
+    ]
+    if not names:
+        return
+    result = await ctx.target_host.run("LC_ALL=C git clone -h 2>&1")
+    usage = result.stdout
+    if "git clone" not in usage or "--depth" not in usage:
+        log.warning("preflight.git_filter_undetermined", exit_status=result.exit_status)
+        return
+    if "--filter" in usage:
+        return
+    raise PreflightError(
+        f"the target server's git is too old to load the compose of {', '.join(names)}",
+        hint=(
+            "Coolify 4.7.13 and newer loads a dockercompose app's compose file with "
+            "`git clone --filter=blob:none` on the target server's own shell, and the git "
+            f"on {ctx.plan.target_server.name} does not know --filter. The target would "
+            "never get its compose or its volumes.\n"
+            "Update git on the target server, then re-run. Nothing has been changed."
+        ),
+    )
 
 
 async def _assert_target_can_read_git(ctx: MigrationContext) -> None:
@@ -1619,6 +1669,7 @@ async def _await_target_volumes(
                         f"On {ctx.plan.target_server.name}, try: git ls-remote <repo url> — "
                         "a missing git binary or blocked egress to the git host reproduces "
                         "this exactly. Coolify's failed-jobs list has the original error.\n"
+                        + _SHARED_REFERENCE_CAUSE
                         + _STRICT_GIT_HOST_KEY_CAUSE
                         + "The source will be restarted and the target deleted."
                     ),

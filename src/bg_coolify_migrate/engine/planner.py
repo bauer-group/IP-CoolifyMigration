@@ -986,6 +986,12 @@ async def build_plan(
             refusals.extend(
                 fidelity.compose_refusals(snapshot.docker_compose_raw, version=coolify_version)
             )
+        if snapshot.kind is ResourceKind.APP_GIT_COMPOSE:
+            refusals.extend(
+                fidelity.git_compose_shared_reference_refusals(
+                    snapshot.docker_compose_raw, version=coolify_version
+                )
+            )
         refusals.extend(
             fidelity.server_refusals(
                 target, collection=collection, source=full, version=coolify_version
@@ -1018,6 +1024,9 @@ async def build_plan(
                 )
             )
             refusals.extend(fidelity.database_tls_config_refusals(full, engine=snapshot.engine))
+            refusals.extend(
+                fidelity.database_image_refusals(snapshot.image, version=coolify_version)
+            )
             if snapshot.engine is None:
                 refusals.append(fidelity.unsupported_engine_refusal(full))
         elif collection == "applications":

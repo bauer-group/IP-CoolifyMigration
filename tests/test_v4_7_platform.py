@@ -177,10 +177,11 @@ def _target() -> FakeHost:
 
 class TestAuthorizedKeysLock:
     def test_the_prelude_is_coolifys_runlocked(self) -> None:
-        """AuthorizedKeys::runLocked v4.7.0:164-182, line for line."""
+        """AuthorizedKeys::runLocked v4.7.0:164-182, stale part v4.7.13:172-181."""
         command = keys._locked("EDIT")
         assert 'lock="$HOME/.ssh/.coolify-authorized-keys.lock"' in command
-        assert 'find "$lock" -maxdepth 0 -type d -mmin +10 -exec rmdir {} \\;' in command
+        assert 'find "$1" -maxdepth 0 -mmin +10' in command
+        assert 'if stale "$lock" && (set -C; : > "$lock.break") 2>/dev/null; then' in command
         assert 'until mkdir "$lock" 2>/dev/null; do' in command
         assert '[ "$attempt" -ge 30 ]' in command
         assert "sleep 1; done;" in command
@@ -287,6 +288,36 @@ class TestLockInARealShell:
         # Not ours to remove, and the edit never ran.
         assert self._lock(tmp_path).exists()
         assert not (tmp_path / ".ssh" / "authorized_keys").exists()
+
+    def test_a_fresh_lock_file_is_respected(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Coolify 4.7.11+ locks with a FILE at the same path (v4.7.13:182)."""
+        monkeypatch.setattr(keys, "LOCK_ATTEMPTS", 2)
+        lock = self._lock(tmp_path)
+        lock.parent.mkdir(parents=True)
+        lock.touch()
+        result = self._run(tmp_path, keys._locked("echo line >> ~/.ssh/authorized_keys"))
+        assert result.returncode == keys.LOCK_BUSY_EXIT
+        assert lock.is_file()
+        assert not (tmp_path / ".ssh" / "authorized_keys").exists()
+
+    @pytest.mark.parametrize("stale_break", [False, True])
+    def test_a_stale_lock_file_is_taken_over(self, tmp_path: Path, stale_break: bool) -> None:
+        """REGRESSION: only a stale DIRECTORY was cleared, so a Coolify 4.7.11+ edit
+        that crashed blocked our key install — after the source was stopped."""
+        lock = self._lock(tmp_path)
+        lock.parent.mkdir(parents=True)
+        second = lock.with_name(lock.name + ".break")
+        old = time.time() - 20 * 60
+        for path in (lock, second) if stale_break else (lock,):
+            path.touch()
+            os.utime(path, (old, old))
+        result = self._run(tmp_path, keys._locked("echo line >> ~/.ssh/authorized_keys"))
+        assert result.returncode == 0, result.stderr
+        assert (tmp_path / ".ssh" / "authorized_keys").read_text() == "line\n"
+        assert not lock.exists()
+        assert not second.exists()
 
     def test_a_stale_lock_is_taken_over(self, tmp_path: Path) -> None:
         lock = self._lock(tmp_path)

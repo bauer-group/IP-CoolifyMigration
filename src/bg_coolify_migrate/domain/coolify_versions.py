@@ -373,7 +373,9 @@ FEATURES: Mapping[str, Gate] = MappingProxyType(
         # (DatabasesController v4.5.1:262-270; isCredentialLocked in
         # StandaloneRedis :421-424, StandaloneKeydb :413, StandaloneDragonfly
         # :412 — absent at v4.5.0). A locked Redis REDIS_PASSWORD is then
-        # recoverable from the source server's file alone.
+        # recoverable from the source server's file alone. From 4.7.11 also for a
+        # locked REDIS_USERNAME and a password from a shared variable the caller
+        # may not read (api.php v4.7.13:250-266); null reads the same here.
         "locked_db_url_withheld": Gate(since=(4, 5, 1)),
         # The application and service GETs replace every locked value of 4+
         # characters in the generated docker_compose — labels included — with
@@ -450,6 +452,41 @@ FEATURES: Mapping[str, Gate] = MappingProxyType(
         # then loads the morph from it (ServicesController v4.7.7:52, v4.7.9:2487-2499;
         # fixed by 3e0c7724a in v4.7.10). CREATE reads the target's back.
         "service_storages_list_broken": Gate(since=(4, 7, 7), until=(4, 7, 10)),
+        # LoadComposeFile runs in the queue, where no user is logged in, and from
+        # 4.7.11 it refuses a git compose whose {{team|project|environment|server.X}}
+        # references are new to the application (Application::loadComposeFile
+        # v4.7.11:3315, v4.7.13:3466, denyWithoutUser; EnvironmentVariable
+        # v4.7.13:817-853,906-951; v4.7.10:764-769 returned early without a user).
+        # A new target has no stored compose, so every reference is new. A service's
+        # create and PATCH run as the token's user and pass.
+        "compose_shared_reference_needs_user": Gate(since=(4, 7, 11)),
+        # The team-wide image-name check compares the repositories the names resolve
+        # to, not the text (Application::registryRepository v4.7.13:1386-1427, new in
+        # v4.7.11; exact column match at v4.7.10).
+        "registry_image_name_normalised": Gate(since=(4, 7, 11)),
+        # A restart deploys the last successful deployment's commit, not the branch
+        # HEAD (applications.php v4.7.13:31-33, Application::restartCommit :2014-2030,
+        # new in v4.7.11) — unless the source section or the image name changed.
+        "restart_keeps_commit": Gate(since=(4, 7, 11)),
+        # POST .../storages checks a persistent storage's mount_path
+        # (ValidationPatterns::volumeMountPathRules v4.7.13:907-910, used at
+        # ApplicationsController v4.7.13:5917; 'required|string' at v4.7.10).
+        "volume_mount_path_validated": Gate(since=(4, 7, 11)),
+        # Each exposed port must be 1-65535 on every application create
+        # (ValidationPatterns::exposedPortsRules v4.7.13:874-885, api.php :346).
+        "exposed_ports_range_checked": Gate(since=(4, 7, 11)),
+        # A database create validates `image` (DatabasesController v4.7.13:2271,
+        # App\Rules\DockerImageFormat; 'string' at v4.7.10:2254).
+        "database_image_validated": Gate(since=(4, 7, 11)),
+        # Only a real `requirepass` directive in a custom redis/keydb config turns
+        # Coolify's own --requirepass off; before, the word anywhere did, a comment
+        # included (ExecutesDatabaseStartCommands v4.7.13:56-58; str_contains in
+        # StartRedis v4.7.10:296,:348 and StartKeydb v4.7.10:112,:299).
+        "requirepass_directive_only": Gate(since=(4, 7, 11)),
+        # LoadComposeFile clones on the server itself with --filter=blob:none
+        # (Application::serverCheckout v4.7.13:3283-3292, :3307-3310; absent at
+        # v4.7.12), which a git without partial clone rejects as an unknown option.
+        "compose_load_partial_clone": Gate(since=(4, 7, 13)),
     }
 )
 

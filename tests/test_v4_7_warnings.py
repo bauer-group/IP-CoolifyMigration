@@ -381,6 +381,7 @@ class TestComposeLoadHint:
         hint = exc_info.value.hint or ""
         assert "OpenSSH is older than 7.6" in hint
         assert "/etc/ssh/ssh_known_hosts" in hint
+        assert "refers to a shared variable directly" in hint
         assert hint.index("OpenSSH") < hint.index("never stopped")
 
     async def test_discover_names_it_too(self, monkeypatch: pytest.MonkeyPatch) -> None:

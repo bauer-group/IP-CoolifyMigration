@@ -29,6 +29,7 @@ from bg_coolify_migrate.domain.deployments import (
     deployment_uuid_of,
     judge,
     restart_blocked_notice,
+    restart_failed_notice,
 )
 from bg_coolify_migrate.domain.statemachine import (
     START_REQUESTED,
@@ -585,6 +586,10 @@ async def _await_restart_deployments(ctx: MigrationContext, watch: Mapping[str, 
                 ctx.notices.append(
                     restart_blocked_notice(name, deployment_uuid, migration_id=ctx.migration_id)
                 )
+            elif notice := restart_failed_notice(
+                name, migration_id=ctx.migration_id, version=ctx.coolify_version
+            ):
+                ctx.notices.append(notice)
         if not pending:
             return failures
         if waited >= ctx.settings.deploy_timeout:
