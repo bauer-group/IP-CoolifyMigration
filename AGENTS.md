@@ -716,12 +716,14 @@ Nothing to answer:
   since at least 4.6.0 (routes/api.php v4.6.0:199-200). Only the e2e rig called
   it, now with POST.
 
-### Learned from the v4.7.10 -> v4.7.13 audit (release tags)
+### Learned from the v4.7.10 -> v4.7.13 audit (release tags; e2e on a live 4.7.13)
 
 204 commits, about 260 files in the paths this tool reads. v4.7.12 only updates
 dependencies (Laravel 12.77.0; `Str::slug`, TrimStrings and ConvertEmptyStringsToNull
 unchanged). Everything below starts in v4.7.11 unless it says otherwise. The canaries
-stayed green: no request array changed, only rules and behaviour.
+stayed green: no request array changed, only rules and behaviour. The e2e rig covers the
+port, volume path and database image rules; the shared-variable refusal below is read at
+the tags only (the rig has no git host).
 
 - **A git compose app whose compose names `{{team|project|environment|server.X}}`
   cannot be created any more** (`compose_shared_reference_needs_user`).
