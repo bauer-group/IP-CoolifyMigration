@@ -1,6 +1,40 @@
 # CHANGELOG
 
 
+## v2.17.0 (2026-12-28)
+
+### Bug Fixes
+
+- **plan**: Followed Coolify 4.7.11's API changes
+  ([`9a658c3`](https://github.com/bauer-group/IP-CoolifyMigration/commit/9a658c345f991c298df3345e4f3c8af72ea92183))
+
+- **quiesce**: Judged kills by the data they held
+  ([`69b2b43`](https://github.com/bauer-group/IP-CoolifyMigration/commit/69b2b438afa724174b493a4f64c53de7bedf3afa))
+
+### Continuous Integration
+
+- **labeler**: Switched PR labeler trigger to pull_request
+  ([`fbf512e`](https://github.com/bauer-group/IP-CoolifyMigration/commit/fbf512edcee60abe86a57e7f6acc2832f2721d10))
+
+### Documentation
+
+- Update README.MD [automated]
+  ([`8af4fd1`](https://github.com/bauer-group/IP-CoolifyMigration/commit/8af4fd12a28f2bd0bfd2b2dc8d86ed158ff24f08))
+
+- **versions**: Recorded the 4.7.13 e2e result
+  ([`0a539d4`](https://github.com/bauer-group/IP-CoolifyMigration/commit/0a539d4ee22b817ab5b2dc957d75e7e7862caf92))
+
+### Features
+
+- **versions**: Validated Coolify 4.7.13
+  ([`69ad2b9`](https://github.com/bauer-group/IP-CoolifyMigration/commit/69ad2b9a1b355aa0a52c3e98e24028c22a684893))
+
+### Testing
+
+- **e2e**: Waited for the restarted container
+  ([`bf28192`](https://github.com/bauer-group/IP-CoolifyMigration/commit/bf28192f24713695cb121ff990f9f5250a8f8c32))
+
+
 ## v2.16.0 (2026-12-08)
 
 ### Bug Fixes
