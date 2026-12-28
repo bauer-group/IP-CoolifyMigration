@@ -119,6 +119,28 @@ async def _store_container(host: RemoteHost, service_uuid: str, *, timeout: floa
     raise AssertionError(f"no store container for service {service_uuid} within {timeout}s")
 
 
+async def _container_id(host: RemoteHost, name: str) -> str:
+    """The container's id, or "" while a restart has removed it."""
+    return (await host.run(f"docker inspect -f '{{{{.Id}}}}' {name} 2>/dev/null")).stdout.strip()
+
+
+async def _wait_until_replaced(
+    host: RemoteHost, name: str, old_id: str, *, timeout: float = 180
+) -> None:
+    """Wait until a restart has put a NEW container under ``name``.
+
+    The .env rewrite is no proof of that: StartService saves the files first and
+    only then removes and recreates the containers. A test that went on from the
+    .env still found the old container, healthy, and lost it mid-plan.
+    """
+    deadline = asyncio.get_running_loop().time() + timeout
+    while asyncio.get_running_loop().time() < deadline:
+        if (current := await _container_id(host, name)) and current != old_id:
+            return
+        await asyncio.sleep(2)
+    raise AssertionError(f"the restart did not replace {name} within {timeout}s")
+
+
 async def _env_line(host: RemoteHost, uuid: str, key: str) -> str | None:
     result = await host.run(f"grep -m1 '^{key}=' {_env_file(uuid)}")
     return result.stdout.rstrip("\n") if result.ok else None
@@ -207,10 +229,11 @@ async def locked_service(
                 f"/services/{uuid}/envs",
                 {"key": "API_SECRET", "value": API_SECRET, "is_shown_once": True},
             )
+            before = await _container_id(source, container)
             await api.restart("services", uuid)
             source_line = await _wait_for_line(source, uuid, "API_SECRET")
             password_line = await _env_line(source, uuid, "SERVICE_PASSWORD_POSTGRES")
-            container = await _store_container(source, uuid)
+            await _wait_until_replaced(source, container, before)
             await wait_until_healthy(source, container)
 
         assert fingerprint == "2:134100", f"seed did not take: {fingerprint!r}"
